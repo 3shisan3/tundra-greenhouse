@@ -1,0 +1,19 @@
+{
+  "id": "tundra-greenhouse",
+  "name": "冰原暖房",
+  "lane": "C",
+  "tech": "Godot 4.7.2 + GDScript（2D / gl_compatibility / Web nothreads 导出）",
+  "size": "XL",
+  "phase": "M0",
+  "milestone": "立项骨架已建，Pages 200",
+  "repo": "3shisan3/tundra-greenhouse",
+  "url": "https://3shisan3.github.io/tundra-greenhouse/",
+  "artifact": "docs/index.html",
+  "deploy_status": "none",
+  "next_step": "按 PLAN.md 完成 M0 的第 1 条交付物",
+  "blocked": false,
+  "blocked_reason": "",
+  "shifts": 0,
+  "started_at": "2026-12-14T03:21:25+08:00",
+  "updated_at": "2026-12-14T03:21:25+08:00"
+}
