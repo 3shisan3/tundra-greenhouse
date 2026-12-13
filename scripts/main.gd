@@ -25,6 +25,10 @@ var _btn_crop: Button
 var _tool_buttons: Dictionary = {}
 var _inspector_title: Label
 var _inspector_body: Label
+var _crew_rows: Array[Label] = []
+var _outcome_overlay: ColorRect
+var _outcome_title: Label
+var _outcome_body: Label
 var _toast_panel: PanelContainer
 var _toast_label: Label
 var _toast_timer: float = 0.0
@@ -43,6 +47,7 @@ func _ready() -> void:
 	sim.harvest_happened.connect(_on_harvest_sfx)
 	sim.day_changed.connect(_on_day_sfx)
 	sim.toast_message.connect(_show_toast)
+	sim.outcome_changed.connect(_on_outcome_changed)
 
 	sfx = SfxPlayer.new()
 	add_child(sfx)
@@ -240,6 +245,26 @@ func _on_day_sfx(_new_day: int) -> void:
 	sfx.play("day")
 
 
+func _on_outcome_changed(outcome: String, reason: String) -> void:
+	if _outcome_overlay == null:
+		return
+	if outcome == "playing":
+		_outcome_overlay.visible = false
+		return
+	_outcome_overlay.visible = true
+	if outcome == "victory":
+		_outcome_title.text = "求救信号已接通 · 生存胜利"
+		_outcome_title.add_theme_color_override("font_color", Color(0.45, 0.96, 0.62))
+		sfx.play("harvest")
+	else:
+		_outcome_title.text = "冰原温室站失联 · 本局失败"
+		_outcome_title.add_theme_color_override("font_color", Color(1.0, 0.45, 0.40))
+		sfx.play("error")
+	_outcome_body.text = "%s\n\n存活天数：第 %d/%d 天 ｜ 幸存队员：%d/4\n通讯进度：%.0f%% ｜ 累计收获：%d 次" % [
+		reason, sim.day, sim.target_days, sim.alive_crew_count, sim.comm_repair_pct, sim.total_harvested
+	]
+
+
 func _show_toast(text: String, is_error: bool) -> void:
 	if _toast_panel == null or _toast_label == null:
 		return
@@ -352,6 +377,84 @@ func _build_hud() -> void:
 	_inspector_body.add_theme_font_size_override("font_size", 12)
 	_inspector_body.add_theme_color_override("font_color", Color(0.86, 0.92, 0.98))
 	insp_vbox.add_child(_inspector_body)
+
+	# --- RIGHT CREW STATUS PANEL ---
+	var crew_panel := PanelContainer.new()
+	crew_panel.anchor_left = 1.0
+	crew_panel.anchor_right = 1.0
+	crew_panel.anchor_top = 0.0
+	crew_panel.offset_left = -246
+	crew_panel.offset_right = -10
+	crew_panel.offset_top = 256
+	crew_panel.offset_bottom = 428
+	crew_panel.add_theme_stylebox_override("panel", _make_panel_style(Color(0.06, 0.11, 0.18, 0.90), Color(0.30, 0.54, 0.74, 0.78)))
+	_ui_root.add_child(crew_panel)
+
+	var crew_vbox := VBoxContainer.new()
+	crew_vbox.add_theme_constant_override("separation", 4)
+	crew_panel.add_child(crew_vbox)
+
+	var crew_hdr := Label.new()
+	crew_hdr.text = "队员状态（饱食 / 体温 / 士气）"
+	crew_hdr.add_theme_font_size_override("font_size", 13)
+	crew_hdr.add_theme_color_override("font_color", Color(0.66, 0.90, 1.0))
+	crew_vbox.add_child(crew_hdr)
+
+	_crew_rows.clear()
+	for _i in range(4):
+		var rl := Label.new()
+		rl.add_theme_font_size_override("font_size", 12)
+		rl.add_theme_color_override("font_color", Color(0.90, 0.95, 1.0))
+		crew_vbox.add_child(rl)
+		_crew_rows.append(rl)
+
+	# --- OUTCOME MODAL OVERLAY ---
+	_outcome_overlay = ColorRect.new()
+	_outcome_overlay.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_outcome_overlay.color = Color(0.02, 0.05, 0.09, 0.74)
+	_outcome_overlay.visible = false
+	_ui_root.add_child(_outcome_overlay)
+
+	var modal := PanelContainer.new()
+	modal.anchor_left = 0.5
+	modal.anchor_right = 0.5
+	modal.anchor_top = 0.5
+	modal.anchor_bottom = 0.5
+	modal.offset_left = -240
+	modal.offset_right = 240
+	modal.offset_top = -120
+	modal.offset_bottom = 120
+	modal.add_theme_stylebox_override("panel", _make_panel_style(Color(0.07, 0.13, 0.21, 0.97), Color(0.45, 0.82, 0.98, 0.92), 12))
+	_outcome_overlay.add_child(modal)
+
+	var mvbox := VBoxContainer.new()
+	mvbox.add_theme_constant_override("separation", 14)
+	mvbox.alignment = BoxContainer.ALIGNMENT_CENTER
+	modal.add_child(mvbox)
+
+	_outcome_title = Label.new()
+	_outcome_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_outcome_title.add_theme_font_size_override("font_size", 22)
+	mvbox.add_child(_outcome_title)
+
+	_outcome_body = Label.new()
+	_outcome_body.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_outcome_body.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_outcome_body.add_theme_font_size_override("font_size", 14)
+	_outcome_body.add_theme_color_override("font_color", Color(0.90, 0.95, 1.0))
+	mvbox.add_child(_outcome_body)
+
+	var restart_btn := Button.new()
+	restart_btn.text = "重新开始 [R]"
+	restart_btn.custom_minimum_size = Vector2(160, 40)
+	restart_btn.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	_style_button(restart_btn, Color(0.45, 0.95, 0.65, 1.0))
+	restart_btn.pressed.connect(func():
+		sim.reset()
+		sfx.play("click")
+		_refresh_hud()
+	)
+	mvbox.add_child(restart_btn)
 
 	# --- TOAST BANNER ---
 	_toast_panel = PanelContainer.new()
@@ -477,7 +580,24 @@ func _refresh_hud() -> void:
 
 	_top_temp_label.text = "均温 %.1f℃" % sim.avg_indoor_temp
 	_top_res_label.text = "建材%d · 口粮%d · 作物%d(熟%d)" % [sim.materials, sim.food, sim.active_planters, sim.mature_planters]
-	_top_comm_label.text = "通讯%.0f%%" % sim.comm_repair_pct
+	_top_comm_label.text = "通讯%.0f%% · 员%d/4" % [sim.comm_repair_pct, sim.alive_crew_count]
+
+	for i in range(mini(_crew_rows.size(), sim.crew_agents.size())):
+		var ag: Dictionary = sim.crew_agents[i]
+		var rl := _crew_rows[i]
+		var alive: bool = bool(ag.get("alive", true))
+		var nm := String(ag.get("name", "队员"))
+		var st := String(ag.get("state", "巡检"))
+		if not alive:
+			rl.text = "%s [倒下] 已失能" % nm
+			rl.add_theme_color_override("font_color", Color(0.95, 0.42, 0.38))
+		else:
+			var hu := int(round(float(ag.get("hunger", 0.0))))
+			var wa := int(round(float(ag.get("warmth", 0.0))))
+			var mo := int(round(float(ag.get("morale", 0.0))))
+			rl.text = "%s[%s] 饱%d 温%d 士%d" % [nm, st, hu, wa, mo]
+			var low := (hu < 35 or wa < 35 or mo < 35)
+			rl.add_theme_color_override("font_color", Color(1.0, 0.72, 0.38) if low else Color(0.88, 0.94, 1.0))
 
 	_btn_pause.button_pressed = sim.speed_scale <= 0.01
 	_btn_1x.button_pressed = sim.speed_scale > 0.01 and sim.speed_scale < 1.5

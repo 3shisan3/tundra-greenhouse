@@ -248,6 +248,12 @@ func _draw() -> void:
 			if tex != null:
 				draw_texture_rect(tex, rect, false, Color.WHITE)
 
+			# Comm tower repair progress bar
+			if mid == "comm_tower":
+				var cbar_bg := Rect2(float(x) * ts + 6.0, float(y) * ts + ts - 10.0, ts - 12.0, 5.0)
+				draw_rect(cbar_bg, Color(0.06, 0.09, 0.14, 0.85), true)
+				draw_rect(Rect2(cbar_bg.position, Vector2(cbar_bg.size.x * clampf(sim.comm_repair_pct / 100.0, 0.0, 1.0), cbar_bg.size.y)), Color(0.56, 0.78, 1.0, 1.0), true)
+
 			# Planter crop growth sprite & progress bar
 			if mid == "planter" and not g.crop_ids[i].is_empty():
 				var prog := g.crop_progress[i]
@@ -299,13 +305,18 @@ func _draw() -> void:
 	# 5. Crew Agents
 	for agent in sim.crew_agents:
 		var pos: Vector2 = agent["pos"]
+		var alive: bool = bool(agent.get("alive", true))
 		var acc: Array = agent.get("accent", [0.4, 0.8, 1.0])
-		var acol := Color(float(acc[0]), float(acc[1]), float(acc[2]), 0.35)
+		var acol := Color(float(acc[0]), float(acc[1]), float(acc[2]), 0.35) if alive else Color(0.95, 0.25, 0.25, 0.45)
 		draw_circle(pos + Vector2(0, 12), 14.0, Color(0.03, 0.06, 0.10, 0.45))
 		draw_circle(pos + Vector2(0, 8), 11.0, acol)
 		var ctex: Texture2D = _textures.get(String(agent.get("sprite", "")), null)
 		if ctex != null:
-			draw_texture_rect(ctex, Rect2(pos - Vector2(20, 22), Vector2(40, 40)), false, Color.WHITE)
+			var tint := Color.WHITE if alive else Color(0.55, 0.42, 0.42, 0.75)
+			draw_texture_rect(ctex, Rect2(pos - Vector2(20, 22), Vector2(40, 40)), false, tint)
+		if alive and (float(agent.get("hunger", 100.0)) < 35.0 or float(agent.get("warmth", 100.0)) < 35.0):
+			var w_pulse := 0.55 + 0.45 * sin(_anim_time * 6.0)
+			draw_arc(pos, 18.0, 0.0, TAU, 24, Color(1.0, 0.38, 0.28, w_pulse), 2.0)
 
 	# 6. Hover preview & range indicator
 	if g.in_bounds(hover_cell.x, hover_cell.y):

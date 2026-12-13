@@ -11,9 +11,9 @@
 
 ## 通用验收（每班都跑，不算里程碑内容）
 
-- [x] headless 可运行：`& "D:\Dev\Godot\godot.cmd" --headless --path . --quit-after 300` 及 `headless_self_check.gd`（31/31 通过）退出码 0，无 SCRIPT ERROR
-- [x] Web 导出成功：导出到 `docs/index.html`（5,443B）+ `docs/index.wasm`（39,514,754B）+ `docs/index.pck`（279,916B），无报错
-- [x] Playwright 冒烟 0 报错：本地 `http.server` 打开导出页，0 console error / 0 pageerror / 0 failed request，主图 379KB + 热力交互图 436KB，真实素材、中文正常
+- [x] headless 可运行：`& "D:\Dev\Godot\godot.cmd" --headless --path . --quit-after 300` 及 `headless_self_check.gd`（39/39 通过）退出码 0，无 SCRIPT ERROR
+- [x] Web 导出成功：导出到 `docs/index.html`（5,443B）+ `docs/index.wasm`（39,514,754B）+ `docs/index.pck`（297,916B），无报错
+- [x] Playwright 冒烟 0 报错：本地 `http.server` 打开导出页，0 console error / 0 pageerror / 0 failed request，主图 397KB + 热力交互图 436KB，真实素材、中文正常
 - [ ] 线上 200：`https://3shisan3.github.io/tundra-greenhouse/?v=<ts>` 返回 200 且产物与本次导出一致
 
 ## 里程碑
@@ -26,7 +26,7 @@
 |---|---|---|---|
 | M0-1 | 网格温室场景、镜头控制与模块建造/拆除 | 扁平数组温室网格（保温舱+冰原外景）、WASD/右键平移与滚轮缩放、JSON 驱动 6 类基础模块建造/拆除与真实 Kenney 素材 + 中文字体子集，headless 无报错 | 已完成（2026-12-14） |
 | M0-2 | 时间推进、电力热量基础模拟与作物生长收获最小循环 | 日/4 时段推进（暂停/1x/2x）、发电/耗电/储能平衡、2D 温度场扩散与极地散热、种植架自动/手动播种生长与收获入库，逻辑有自检断言 | 已完成（2026-12-14） |
-| M0-3 | 队员基础需求（饱食/体温/士气）与胜负判定 | 4 名队员在温室内移动与消耗补给、通讯塔修复进度推进；全员冻饿或士气崩溃触发失败，第 30 天前修好通讯触发胜利，支持一键重开 | 待做 |
+| M0-3 | 队员基础需求（饱食/体温/士气）与胜负判定 | 4 名队员在温室内移动与消耗补给、通讯塔修复进度推进；全员冻饿或士气崩溃触发失败，第 30 天前修好通讯触发胜利，支持一键重开 | 已完成（2026-12-14） |
 | M0-4 | 基础 HUD、温度热力叠加层与交互音效 | 顶栏资源/电力/均温/天数/通讯进度、底栏建造与倍速控制、热力图切换、悬停成本与格子详情提示、Kenney CC0 交互音效与静音开关 | 待做 |
 | M0-5 | Headless 自动化自检与 Web 导出/冒烟管线 | `headless_self_check.gd` 覆盖网格/建造/电热/作物/队员/胜负；Web nothreads 导出无回扫、Playwright 交互冒烟 0 报错 | 待做 |
 
@@ -79,4 +79,4 @@
 
 | 日期 | 班次 | 完成交付物 | 遗留 | 备注 |
 |---|---|---|---|---|
-| 2026-12-14 | 03:20 | M0-1, M0-2 | M0-3, M0-4, M0-5 | 立项开通 + 网格场景/建造拆除 + 电热/时间/作物生长最小循环；48 个 Kenney CC0 素材 + NotoSansSC 子集（129KB），31 项 headless 自检与 Playwright 冒烟全过 |
+| 2026-12-14 | 03:20 | M0-1, M0-2, M0-3 | M0-4, M0-5 | 立项开通 + 网格/建造拆除 + 电热/时间/作物循环 + 4 队员饱食体温士气需求与胜负判定；48 个 Kenney CC0 素材 + NotoSansSC 子集（133KB/496 字形），39 项 headless 自检与 Playwright 冒烟全过 |

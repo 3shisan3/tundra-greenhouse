@@ -81,14 +81,21 @@ func _initialize() -> void:
 
 	# Crop growth & harvest loop (M0-2)
 	sim.reset()
-	var food_before := sim.food
 	var planter_i := sim.grid.idx(10, 6)
 	var p_start := sim.grid.crop_progress[planter_i]
-	# Warm & lit planter should mature within simulated time
-	for _g in range(180):
+	# Step 4s to confirm steady growth before harvest
+	for _g0 in range(8):
 		sim.step(0.5)
 	_assert(sim.grid.crop_progress[planter_i] > p_start, "Crop progresses under heat & light")
-	_assert(sim.grid.crop_progress[planter_i] >= 1.0, "Starter planter reaches maturity (%.2f)" % sim.grid.crop_progress[planter_i])
+	# Step further until either crew auto-harvests or planter reaches 100% maturity
+	for _g in range(180):
+		sim.step(0.5)
+		if sim.total_harvested > 0 or sim.grid.crop_progress[planter_i] >= 1.0:
+			break
+	_assert(sim.total_harvested > 0 or sim.grid.crop_progress[planter_i] >= 1.0, "Starter planter reaches maturity or is harvested by crew")
+	# Explicitly verify manual try_harvest + food gain + re-sow on a mature planter
+	sim.grid.crop_progress[planter_i] = 1.0
+	var food_before := sim.food
 	var hres := sim.try_harvest(10, 6)
 	_assert(bool(hres.get("ok", false)), "Harvesting mature planter succeeds")
 	_assert(sim.food > food_before, "Harvest adds food (%d -> %d)" % [food_before, sim.food])
@@ -101,6 +108,57 @@ func _initialize() -> void:
 	sim.grid.temperature[ci] = -5.0
 	sim._step_crops(5.0)
 	_assert(sim.grid.crop_progress[ci] == 0.0 and sim.grid.crop_frost_damage[ci] > 0.0, "Sub-zero cell stalls crop growth and accrues frost damage")
+
+	# Crew needs, eating & comm repair (M0-3)
+	sim.reset()
+	_assert(sim.alive_crew_count == 4 and sim.game_outcome == "playing", "4 crew start alive in playing state")
+	# Force crew 0 hungry near kitchen and verify automatic eating consumes food
+	var ag0: Dictionary = sim.crew_agents[0]
+	ag0["hunger"] = 30.0
+	ag0["pos"] = sim.grid.cell_to_world_center(4, 4)
+	sim.crew_agents[0] = ag0
+	var f_pre := sim.food
+	sim.step(0.5)
+	_assert(sim.food < f_pre and float(sim.crew_agents[0]["hunger"]) > 55.0, "Hungry crew eats at kitchen hub and restores hunger")
+
+	# Verify comm tower repair advances over time
+	var comm_pre := sim.comm_repair_pct
+	for _r in range(30):
+		sim.step(0.5)
+	_assert(sim.comm_repair_pct > comm_pre, "Crew repairs comm tower (%.2f%% -> %.2f%%)" % [comm_pre, sim.comm_repair_pct])
+
+	# Verify Victory outcome when comm_repair_pct reaches 100%
+	sim.comm_repair_pct = 100.0
+	sim.step(0.1)
+	_assert(sim.game_outcome == "victory", "Reaching 100% comm repair triggers victory")
+	sim.reset()
+	_assert(sim.game_outcome == "playing" and sim.alive_crew_count == 4, "Reset clears outcome back to playing")
+
+	# Verify Defeat: all crew collapsed
+	for k in range(sim.crew_agents.size()):
+		var ag: Dictionary = sim.crew_agents[k]
+		ag["alive"] = false
+		sim.crew_agents[k] = ag
+	sim.step(0.1)
+	_assert(sim.game_outcome == "defeat", "All crew collapsed triggers defeat")
+
+	# Verify Defeat: morale collapse
+	sim.reset()
+	for k in range(sim.crew_agents.size()):
+		var ag: Dictionary = sim.crew_agents[k]
+		ag["morale"] = 0.0
+		ag["hunger"] = 10.0
+		ag["warmth"] = 10.0
+		sim.crew_agents[k] = ag
+	sim.step(0.1)
+	_assert(sim.game_outcome == "defeat", "Morale collapse triggers defeat")
+
+	# Verify Defeat: Day 30 deadline missed
+	sim.reset()
+	sim.day = 31
+	sim.comm_repair_pct = 45.0
+	sim.step(0.1)
+	_assert(sim.game_outcome == "defeat", "Passing Day 30 with incomplete comm triggers defeat")
 
 	print("Self-check summary: %d passed, %d failed" % [_passed, _failed])
 	quit(0 if _failed == 0 else 1)

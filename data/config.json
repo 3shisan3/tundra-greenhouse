@@ -32,6 +32,27 @@
     "min_temp": -45.0,
     "max_temp": 42.0
   },
+  "crew_rules": {
+    "start_hunger": 84.0,
+    "start_warmth": 86.0,
+    "start_morale": 84.0,
+    "hunger_decay_per_sec": 0.42,
+    "eat_threshold": 48.0,
+    "eat_food_cost": 2,
+    "eat_hunger_gain": 42.0,
+    "eat_warmth_gain": 8.0,
+    "eat_morale_gain": 4.0,
+    "warm_comfortable_temp": 14.0,
+    "warm_cold_temp": 6.0,
+    "warmth_gain_per_sec": 0.85,
+    "warmth_loss_per_sec": 1.15,
+    "rest_pod_warmth_bonus": 1.4,
+    "rest_pod_morale_bonus": 0.55,
+    "morale_recovery_per_sec": 0.16,
+    "morale_cold_penalty": 0.65,
+    "morale_hungry_penalty": 0.75,
+    "comm_repair_rate_per_sec": 0.22
+  },
   "fixed_facilities": [
     { "id": "reactor", "x": 4, "y": 6 },
     { "id": "kitchen_hub", "x": 4, "y": 4 },
