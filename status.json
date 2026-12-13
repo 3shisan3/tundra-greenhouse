@@ -9,11 +9,11 @@
   "repo": "3shisan3/tundra-greenhouse",
   "url": "https://3shisan3.github.io/tundra-greenhouse/",
   "artifact": "docs/index.html",
-  "deploy_status": "pending",
+  "deploy_status": "ok",
   "next_step": "实现 M0-4（完善基础 HUD：暂停遮罩、悬停建造/拆除原因浮层、光照/热力切层与可折叠队员详情）与 M0-5（Playwright 全交互冒烟脚本与 M0 收口转入 M1）",
   "blocked": false,
   "blocked_reason": "",
   "shifts": 1,
   "started_at": "2026-12-14T03:21:25+08:00",
-  "updated_at": "2026-12-14T03:45:00+08:00"
+  "updated_at": "2026-12-14T03:52:00+08:00"
 }

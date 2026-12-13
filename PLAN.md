@@ -14,7 +14,7 @@
 - [x] headless 可运行：`& "D:\Dev\Godot\godot.cmd" --headless --path . --quit-after 300` 及 `headless_self_check.gd`（39/39 通过）退出码 0，无 SCRIPT ERROR
 - [x] Web 导出成功：导出到 `docs/index.html`（5,443B）+ `docs/index.wasm`（39,514,754B）+ `docs/index.pck`（297,916B），无报错
 - [x] Playwright 冒烟 0 报错：本地 `http.server` 打开导出页，0 console error / 0 pageerror / 0 failed request，主图 397KB + 热力交互图 436KB，真实素材、中文正常
-- [ ] 线上 200：`https://3shisan3.github.io/tundra-greenhouse/?v=<ts>` 返回 200 且产物与本次导出一致
+- [x] 线上 200：`https://3shisan3.github.io/tundra-greenhouse/?v=<ts>` 返回 200（HTML 5,443B，index.pck 297,916B 与本地一致）
 
 ## 里程碑
 
