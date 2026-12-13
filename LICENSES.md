@@ -1,26 +1,61 @@
-# 许可清单
+# 第三方素材与字体许可清单（LICENSES）
 
-本项目代码与素材必须为**原创**，或使用**可商用许可**（MIT / Apache-2.0 / CC0 / CC-BY / OFL 等）。
-禁止使用：来源不明素材、CC BY-NC / ND 等限制商用或改作的许可、未授权的商业字体与音效包。
+本项目（冰原暖房 / `tundra-greenhouse`）原创代码采用 MIT 许可；以下所有第三方美术、图标、音效与字体均来自共享素材库 `E:\Dev\Assets\` 且满足合规白名单（CC0 / OFL）。
 
-## 代码
+共登记第三方文件 **49** 个（CC0 素材 48 个 + OFL 字体子集 1 个）。
 
-| 组件 | 来源 | 许可证 | 可商用 | 备注 |
+| 项目内路径 | 素材包与原文件 | 官方来源 URL | 作者 | 许可 |
 |---|---|---|---|---|
-| 项目代码 | 原创 | MIT（待定） | 是 | |
-| 第三方库 | 待补 | 待补 | 待确认 | 引入前先登记 |
+| `assets/sprites/tiles/snow_a.png` | Kenney Sci-Fi RTS (`PNG/Retina/Tile/scifiTile_13.png`) | https://kenney.nl/assets/sci-fi-rts | Kenney | CC0 1.0 |
+| `assets/sprites/tiles/snow_b.png` | Kenney Sci-Fi RTS (`PNG/Retina/Tile/scifiTile_14.png`) | https://kenney.nl/assets/sci-fi-rts | Kenney | CC0 1.0 |
+| `assets/sprites/tiles/floor_deck_a.png` | Kenney Sokoban (`PNG/Default size/Ground/ground_06.png`) | https://kenney.nl/assets/sokoban | Kenney | CC0 1.0 |
+| `assets/sprites/tiles/floor_deck_b.png` | Kenney Sokoban (`PNG/Default size/Ground/ground_03.png`) | https://kenney.nl/assets/sokoban | Kenney | CC0 1.0 |
+| `assets/sprites/tiles/wall_bulkhead.png` | Kenney Sokoban (`PNG/Default size/Blocks/block_02.png`) | https://kenney.nl/assets/sokoban | Kenney | CC0 1.0 |
+| `assets/sprites/tiles/wall_insulated.png` | Kenney Sokoban (`PNG/Default size/Blocks/block_06.png`) | https://kenney.nl/assets/sokoban | Kenney | CC0 1.0 |
+| `assets/sprites/tiles/select_frame.png` | Kenney Sokoban (`PNG/Default size/Environment/environment_03.png`) | https://kenney.nl/assets/sokoban | Kenney | CC0 1.0 |
+| `assets/sprites/tiles/hover_frame.png` | Kenney Sokoban (`PNG/Default size/Environment/environment_16.png`) | https://kenney.nl/assets/sokoban | Kenney | CC0 1.0 |
+| `assets/sprites/env/ice_rock_1.png` | Kenney Sci-Fi RTS (`PNG/Retina/Environment/scifiEnvironment_09.png`) | https://kenney.nl/assets/sci-fi-rts | Kenney | CC0 1.0 |
+| `assets/sprites/env/ice_rock_2.png` | Kenney Sci-Fi RTS (`PNG/Retina/Environment/scifiEnvironment_10.png`) | https://kenney.nl/assets/sci-fi-rts | Kenney | CC0 1.0 |
+| `assets/sprites/env/ice_rock_3.png` | Kenney Sci-Fi RTS (`PNG/Retina/Environment/scifiEnvironment_11.png`) | https://kenney.nl/assets/sci-fi-rts | Kenney | CC0 1.0 |
+| `assets/sprites/env/crop_stage_0.png` | Kenney Sci-Fi RTS (`PNG/Retina/Environment/scifiEnvironment_20.png`) | https://kenney.nl/assets/sci-fi-rts | Kenney | CC0 1.0 |
+| `assets/sprites/env/crop_stage_1.png` | Kenney Sci-Fi RTS (`PNG/Retina/Environment/scifiEnvironment_14.png`) | https://kenney.nl/assets/sci-fi-rts | Kenney | CC0 1.0 |
+| `assets/sprites/env/crop_stage_2.png` | Kenney Sci-Fi RTS (`PNG/Retina/Environment/scifiEnvironment_15.png`) | https://kenney.nl/assets/sci-fi-rts | Kenney | CC0 1.0 |
+| `assets/sprites/env/crop_berry_1.png` | Kenney Sci-Fi RTS (`PNG/Retina/Environment/scifiEnvironment_18.png`) | https://kenney.nl/assets/sci-fi-rts | Kenney | CC0 1.0 |
+| `assets/sprites/env/crop_berry_2.png` | Kenney Sci-Fi RTS (`PNG/Retina/Environment/scifiEnvironment_19.png`) | https://kenney.nl/assets/sci-fi-rts | Kenney | CC0 1.0 |
+| `assets/sprites/modules/reactor.png` | Kenney Sci-Fi RTS (`PNG/Retina/Structure/scifiStructure_08.png`) | https://kenney.nl/assets/sci-fi-rts | Kenney | CC0 1.0 |
+| `assets/sprites/modules/comm_tower.png` | Kenney Sci-Fi RTS (`PNG/Retina/Structure/scifiStructure_16.png`) | https://kenney.nl/assets/sci-fi-rts | Kenney | CC0 1.0 |
+| `assets/sprites/modules/kitchen_hub.png` | Kenney Sci-Fi RTS (`PNG/Retina/Structure/scifiStructure_06.png`) | https://kenney.nl/assets/sci-fi-rts | Kenney | CC0 1.0 |
+| `assets/sprites/modules/planter_empty.png` | Kenney Sci-Fi RTS (`PNG/Retina/Structure/scifiStructure_14.png`) | https://kenney.nl/assets/sci-fi-rts | Kenney | CC0 1.0 |
+| `assets/sprites/modules/planter_grown.png` | Kenney Sci-Fi RTS (`PNG/Retina/Structure/scifiStructure_15.png`) | https://kenney.nl/assets/sci-fi-rts | Kenney | CC0 1.0 |
+| `assets/sprites/modules/grow_lamp.png` | Kenney Sci-Fi RTS (`PNG/Retina/Structure/scifiStructure_13.png`) | https://kenney.nl/assets/sci-fi-rts | Kenney | CC0 1.0 |
+| `assets/sprites/modules/heater.png` | Kenney Sci-Fi RTS (`PNG/Retina/Structure/scifiStructure_03.png`) | https://kenney.nl/assets/sci-fi-rts | Kenney | CC0 1.0 |
+| `assets/sprites/modules/dehumidifier.png` | Kenney Sci-Fi RTS (`PNG/Retina/Structure/scifiStructure_01.png`) | https://kenney.nl/assets/sci-fi-rts | Kenney | CC0 1.0 |
+| `assets/sprites/modules/battery.png` | Kenney Sci-Fi RTS (`PNG/Retina/Structure/scifiStructure_11.png`) | https://kenney.nl/assets/sci-fi-rts | Kenney | CC0 1.0 |
+| `assets/sprites/modules/rest_pod.png` | Kenney Sci-Fi RTS (`PNG/Retina/Structure/scifiStructure_10.png`) | https://kenney.nl/assets/sci-fi-rts | Kenney | CC0 1.0 |
+| `assets/sprites/crew/crew_blue.png` | Kenney Sci-Fi RTS (`PNG/Retina/Unit/scifiUnit_01.png`) | https://kenney.nl/assets/sci-fi-rts | Kenney | CC0 1.0 |
+| `assets/sprites/crew/crew_orange.png` | Kenney Sci-Fi RTS (`PNG/Retina/Unit/scifiUnit_13.png`) | https://kenney.nl/assets/sci-fi-rts | Kenney | CC0 1.0 |
+| `assets/sprites/crew/crew_green.png` | Kenney Sci-Fi RTS (`PNG/Retina/Unit/scifiUnit_25.png`) | https://kenney.nl/assets/sci-fi-rts | Kenney | CC0 1.0 |
+| `assets/sprites/crew/crew_yellow.png` | Kenney Sci-Fi RTS (`PNG/Retina/Unit/scifiUnit_37.png`) | https://kenney.nl/assets/sci-fi-rts | Kenney | CC0 1.0 |
+| `assets/icons/ico_power.png` | Kenney Game Icons (`PNG/White/1x/power.png`) | https://kenney.nl/assets/game-icons | Kenney | CC0 1.0 |
+| `assets/icons/ico_pause.png` | Kenney Game Icons (`PNG/White/1x/pause.png`) | https://kenney.nl/assets/game-icons | Kenney | CC0 1.0 |
+| `assets/icons/ico_play.png` | Kenney Game Icons (`PNG/White/1x/buttonStart.png`) | https://kenney.nl/assets/game-icons | Kenney | CC0 1.0 |
+| `assets/icons/ico_fast.png` | Kenney Game Icons (`PNG/White/1x/fastForward.png`) | https://kenney.nl/assets/game-icons | Kenney | CC0 1.0 |
+| `assets/icons/ico_trash.png` | Kenney Game Icons (`PNG/White/1x/trashcan.png`) | https://kenney.nl/assets/game-icons | Kenney | CC0 1.0 |
+| `assets/icons/ico_wrench.png` | Kenney Game Icons (`PNG/White/1x/wrench.png`) | https://kenney.nl/assets/game-icons | Kenney | CC0 1.0 |
+| `assets/icons/ico_crew.png` | Kenney Game Icons (`PNG/White/1x/multiplayer.png`) | https://kenney.nl/assets/game-icons | Kenney | CC0 1.0 |
+| `assets/icons/ico_warning.png` | Kenney Game Icons (`PNG/White/1x/warning.png`) | https://kenney.nl/assets/game-icons | Kenney | CC0 1.0 |
+| `assets/icons/ico_audio_on.png` | Kenney Game Icons (`PNG/White/1x/audioOn.png`) | https://kenney.nl/assets/game-icons | Kenney | CC0 1.0 |
+| `assets/icons/ico_audio_off.png` | Kenney Game Icons (`PNG/White/1x/audioOff.png`) | https://kenney.nl/assets/game-icons | Kenney | CC0 1.0 |
+| `assets/icons/ico_return.png` | Kenney Game Icons (`PNG/White/1x/return.png`) | https://kenney.nl/assets/game-icons | Kenney | CC0 1.0 |
+| `assets/icons/ico_info.png` | Kenney Game Icons (`PNG/White/1x/information.png`) | https://kenney.nl/assets/game-icons | Kenney | CC0 1.0 |
+| `assets/audio/sfx_click.ogg` | Kenney Interface Sounds (`Audio/click_002.ogg`) | https://kenney.nl/assets/interface-sounds | Kenney | CC0 1.0 |
+| `assets/audio/sfx_build.ogg` | Kenney Interface Sounds (`Audio/confirmation_001.ogg`) | https://kenney.nl/assets/interface-sounds | Kenney | CC0 1.0 |
+| `assets/audio/sfx_demolish.ogg` | Kenney Interface Sounds (`Audio/drop_002.ogg`) | https://kenney.nl/assets/interface-sounds | Kenney | CC0 1.0 |
+| `assets/audio/sfx_harvest.ogg` | Kenney Interface Sounds (`Audio/confirmation_003.ogg`) | https://kenney.nl/assets/interface-sounds | Kenney | CC0 1.0 |
+| `assets/audio/sfx_error.ogg` | Kenney Interface Sounds (`Audio/error_004.ogg`) | https://kenney.nl/assets/interface-sounds | Kenney | CC0 1.0 |
+| `assets/audio/sfx_day.ogg` | Kenney Interface Sounds (`Audio/bong_001.ogg`) | https://kenney.nl/assets/interface-sounds | Kenney | CC0 1.0 |
+| `assets/fonts/NotoSansSC-Subset.otf` | Noto Sans SC Medium (Subset of `NotoSansSC-Medium.otf`) | https://github.com/notofonts/noto-cjk | Google / Adobe (Noto CJK Project) | SIL OFL 1.1 |
 
-## 素材
+## 字体许可声明（SIL Open Font License 1.1）
 
-| 类型 | 文件 / 来源 | 许可证 | 可商用 | 备注 |
-|---|---|---|---|---|
-| 美术 | 原创 / 待补 | 待补 | 待确认 | |
-| 音效 | 待补 | 待补 | 待确认 | |
-| 音乐 | 待补 | 待补 | 待确认 | |
-| 字体 | 待补（建议 OFL） | 待补 | 待确认 | 附许可证文件 |
-
-## 发布前检查
-
-- [ ] 每项素材都能追溯到来源与许可证
-- [ ] 许可证文件随仓库提交
-- [ ] 无 NC / ND / 未授权商业素材
+- `assets/fonts/NotoSansSC-Subset.otf` 为 `NotoSansSC-Medium.otf`（Google / Adobe Noto CJK Project）使用 `fontTools` 按本项目界面字符集生成的子集文件，遵循 SIL Open Font License 1.1（OFL-1.1），保留原作者版权声明并允许随本项目分发。

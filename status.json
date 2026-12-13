@@ -5,15 +5,15 @@
   "tech": "Godot 4.7.2 + GDScript（2D / gl_compatibility / Web nothreads 导出）",
   "size": "XL",
   "phase": "M0",
-  "milestone": "立项骨架已建，Pages 200",
+  "milestone": "立项完成并交付 M0-1（温室网格与建造拆除）与 M0-2（时间/电力/热量/作物生长收获最小循环）",
   "repo": "3shisan3/tundra-greenhouse",
   "url": "https://3shisan3.github.io/tundra-greenhouse/",
   "artifact": "docs/index.html",
-  "deploy_status": "none",
-  "next_step": "按 PLAN.md 完成 M0 的第 1 条交付物",
+  "deploy_status": "pending",
+  "next_step": "实现 M0-3：4 名队员基础需求（饱食/体温/士气消耗与灶台/休息舱补给）、通讯修复进度与胜负判定（冻饿/士气崩溃/第 30 天通讯修好）",
   "blocked": false,
   "blocked_reason": "",
-  "shifts": 0,
+  "shifts": 1,
   "started_at": "2026-12-14T03:21:25+08:00",
-  "updated_at": "2026-12-14T03:21:25+08:00"
+  "updated_at": "2026-12-14T03:36:00+08:00"
 }

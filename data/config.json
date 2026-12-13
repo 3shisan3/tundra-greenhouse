@@ -1,0 +1,53 @@
+{
+  "version": 1,
+  "grid": {
+    "width": 22,
+    "height": 14,
+    "tile_size": 64,
+    "indoor_rect": [3, 2, 16, 10]
+  },
+  "starting_resources": {
+    "materials": 180,
+    "food": 24,
+    "water": 100,
+    "battery_charge": 65.0,
+    "base_battery_cap": 100.0
+  },
+  "time": {
+    "target_days": 30,
+    "slot_duration_sec": 18.0,
+    "slots": [
+      { "id": "dawn", "name": "清晨", "outdoor_temp": -22.0, "ambient_light": 28.0, "tint": [0.76, 0.86, 0.98] },
+      { "id": "day", "name": "白昼", "outdoor_temp": -16.0, "ambient_light": 46.0, "tint": [0.92, 0.96, 1.0] },
+      { "id": "dusk", "name": "黄昏", "outdoor_temp": -25.0, "ambient_light": 20.0, "tint": [0.85, 0.74, 0.88] },
+      { "id": "night", "name": "寒夜", "outdoor_temp": -34.0, "ambient_light": 6.0, "tint": [0.52, 0.64, 0.84] }
+    ]
+  },
+  "thermal": {
+    "step_interval_sec": 0.25,
+    "diffusion_rate": 0.16,
+    "outdoor_leak_rate": 0.018,
+    "wall_leak_rate": 0.025,
+    "base_indoor_temp": 12.0,
+    "min_temp": -45.0,
+    "max_temp": 42.0
+  },
+  "fixed_facilities": [
+    { "id": "reactor", "x": 4, "y": 6 },
+    { "id": "kitchen_hub", "x": 4, "y": 4 },
+    { "id": "comm_tower", "x": 17, "y": 6 }
+  ],
+  "starter_modules": [
+    { "id": "heater", "x": 8, "y": 6 },
+    { "id": "grow_lamp", "x": 10, "y": 5 },
+    { "id": "planter", "x": 9, "y": 5, "crop": "frost_sprout", "progress": 0.45 },
+    { "id": "planter", "x": 11, "y": 5, "crop": "tundra_potato", "progress": 0.28 },
+    { "id": "planter", "x": 10, "y": 6, "crop": "frost_sprout", "progress": 0.72 },
+    { "id": "battery", "x": 5, "y": 9 },
+    { "id": "rest_pod", "x": 15, "y": 3 }
+  ],
+  "decor_rocks": [
+    [1, 1, 0], [0, 5, 1], [1, 11, 2], [20, 2, 1], [21, 8, 0],
+    [19, 13, 2], [7, 0, 1], [14, 0, 0], [6, 13, 2], [15, 13, 1]
+  ]
+}

@@ -1,0 +1,55 @@
+{
+  "crops": [
+    {
+      "id": "frost_sprout",
+      "name": "冰原芽菜",
+      "min_temp": 4.0,
+      "ideal_min": 12.0,
+      "ideal_max": 24.0,
+      "min_light": 25.0,
+      "growth_days": 1.4,
+      "yield_food": 6,
+      "yield_materials": 4,
+      "sprites": [
+        "res://assets/sprites/env/crop_stage_0.png",
+        "res://assets/sprites/env/crop_stage_1.png",
+        "res://assets/sprites/env/crop_stage_2.png"
+      ],
+      "desc": "耐寒速生绿叶菜，4℃ 以上即可稳定生长，适合开局稳住口粮"
+    },
+    {
+      "id": "tundra_potato",
+      "name": "冻原马铃薯",
+      "min_temp": 2.0,
+      "ideal_min": 10.0,
+      "ideal_max": 21.0,
+      "min_light": 20.0,
+      "growth_days": 2.3,
+      "yield_food": 12,
+      "yield_materials": 5,
+      "sprites": [
+        "res://assets/sprites/env/crop_stage_0.png",
+        "res://assets/sprites/env/crop_stage_1.png",
+        "res://assets/sprites/env/crop_stage_2.png"
+      ],
+      "desc": "极耐低温的高产主粮，生长较慢但单次收获提供充足热量"
+    },
+    {
+      "id": "frost_berry",
+      "name": "霜莓",
+      "min_temp": 8.0,
+      "ideal_min": 15.0,
+      "ideal_max": 26.0,
+      "min_light": 42.0,
+      "growth_days": 2.6,
+      "yield_food": 9,
+      "yield_materials": 8,
+      "sprites": [
+        "res://assets/sprites/env/crop_stage_0.png",
+        "res://assets/sprites/env/crop_berry_1.png",
+        "res://assets/sprites/env/crop_berry_2.png"
+      ],
+      "desc": "喜光喜暖的极地浆果，收获时额外提振士气与副产建材"
+    }
+  ]
+}

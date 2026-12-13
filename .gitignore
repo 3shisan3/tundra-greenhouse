@@ -1,6 +1,9 @@
 # Godot 编辑器缓存
 .godot/
 
+# 项目局部 Python 虚拟环境（不提交）
+.venv/
+
 # 构建中间产物
 /build/
 /artifacts/
@@ -11,3 +14,5 @@
 Thumbs.db
 
 # 注意：docs/ 是 Web 导出产物，必须提交；*.import 也必须提交，两者都不要忽略。
+.env
+.secrets/
