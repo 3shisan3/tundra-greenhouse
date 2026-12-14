@@ -18,6 +18,9 @@ var temperature: PackedFloat32Array = PackedFloat32Array()
 var temp_scratch: PackedFloat32Array = PackedFloat32Array()
 var light_level: PackedFloat32Array = PackedFloat32Array()
 var humidity: PackedFloat32Array = PackedFloat32Array()
+var humidity_scratch: PackedFloat32Array = PackedFloat32Array()
+var co2_level: PackedFloat32Array = PackedFloat32Array()
+var co2_scratch: PackedFloat32Array = PackedFloat32Array()
 var crop_ids: PackedStringArray = PackedStringArray()
 var crop_progress: PackedFloat32Array = PackedFloat32Array()
 var crop_frost_damage: PackedFloat32Array = PackedFloat32Array()
@@ -44,6 +47,9 @@ func setup(loader: ConfigLoader) -> void:
 	temp_scratch.resize(total)
 	light_level.resize(total)
 	humidity.resize(total)
+	humidity_scratch.resize(total)
+	co2_level.resize(total)
+	co2_scratch.resize(total)
 	crop_ids.resize(total)
 	crop_progress.resize(total)
 	crop_frost_damage.resize(total)
@@ -74,16 +80,21 @@ func setup(loader: ConfigLoader) -> void:
 			crop_frost_damage[i] = 0.0
 			decor_rocks[i] = -1
 			light_level[i] = 20.0
-			humidity[i] = 52.0
 			if indoor_rect.has_point(pt):
 				terrain[i] = TERRAIN_FLOOR
 				temperature[i] = base_indoor
+				humidity[i] = 54.0
+				co2_level[i] = 520.0
 			elif wall_rect.has_point(pt):
 				terrain[i] = TERRAIN_WALL
 				temperature[i] = (base_indoor + outdoor_init) * 0.35
+				humidity[i] = 35.0
+				co2_level[i] = 420.0
 			else:
 				terrain[i] = TERRAIN_SNOW
 				temperature[i] = outdoor_init
+				humidity[i] = 25.0
+				co2_level[i] = 410.0
 
 	var rocks: Array = loader.config.get("decor_rocks", [])
 	for r in rocks:
@@ -222,6 +233,7 @@ func get_cell_summary(x: int, y: int) -> Dictionary:
 		"temperature": temperature[i],
 		"light": light_level[i],
 		"humidity": humidity[i],
+		"co2": co2_level[i],
 		"crop_id": cid,
 		"crop_name": String(crop.get("name", "")),
 		"crop_progress": crop_progress[i],

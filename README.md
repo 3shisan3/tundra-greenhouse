@@ -5,15 +5,15 @@
 - **在线试玩**：https://3shisan3.github.io/tundra-greenhouse/
 - **仓库**：https://github.com/3shisan3/tundra-greenhouse
 - **技术栈**：Godot 4.7.2 + GDScript（2D / `gl_compatibility` / Web nothreads 导出）
-- **当前阶段**：M0（骨架与核心循环）
+- **当前阶段**：M1（生存系统；M0 骨架与核心循环已全部交付）
 
 ## 操作说明
 
-- **镜头**：`W/A/S/D` 或方向键、鼠标右键/中键拖拽平移；滚轮缩放
-- **建造模块**：`1` 种植架、`2` 暖灯、`3` 加热器、`4` 除湿器、`5` 储能舱、`6` 休息舱，左键放置，右键或 `Esc`/`0` 返回检视
-- **拆除**：`X` 键切换拆除模式，左键拆除自建模块（返还 75% 建材；站内固定设施不可拆）
-- **收获与换种**：检视模式下左键点击成熟种植架（金色脉冲框）收获口粮与副产建材；`C` 键切换默认作物品种
-- **视图与速度**：`Space` 暂停/恢复、顶栏切换 `1x`/`2x`、`H` 切换温度热力图、`M` 静音、`R` 重置
+- **镜头**：`W/A/S/D` 或方向键、鼠标右键/中键拖拽平移；滚轮缩放；点击右侧队员卡片定位镜头
+- **建造模块**：`1` 种植架、`2` 暖灯、`3` 加热器、`4` 除湿器、`5` 储能舱、`6` 休息舱，左键放置，悬停底栏或格子显示成本与建造受阻原因；右键或 `Esc`/`0` 返回检视
+- **拆除**：`X` 键切换拆除模式，悬停显示返还建材或不可拆除原因，左键拆除自建模块（返还 75% 建材；站内固定设施不可拆）
+- **收获与换种**：检视模式下左键点击成熟种植架（金色脉冲框）收获口粮与副产建材；选中种植架按 `V` 或点右侧按钮按格切换 6 种作物；`C` 键切换默认作物品种
+- **视图、面板与速度**：`Space` 暂停/恢复（显示暂停遮罩）、底栏切换 `停`/`1x`/`2x`、`H` 温度热力层、`L` 光照层、`U` 湿度层、`O` CO2 浓度层、`Tab` 折叠/展开队员详情、`M` 静音、`R` 重置
 
 ## 本地构建与验收命令（PowerShell）
 
@@ -33,8 +33,8 @@ E:\Dev\Games\tundra-greenhouse\.venv\Scripts\python.exe tools\subset_font.py
 # 5. 导出 Web（nothreads，输出至 docs/）
 & "D:\Dev\Godot\godot.cmd" --headless --path "E:\Dev\Games\tundra-greenhouse" --export-release "Web"
 
-# 6. 本地 HTTP + Playwright 无头 Chromium 冒烟与截图
-python "E:\Dev\Games\ops\smoke\godot-hello\smoke_check.py" --docs "E:\Dev\Games\tundra-greenhouse\docs" --screenshot "E:\Dev\Games\ops\evidence\tundra-greenhouse-smoke.png"
+# 6. 本地 HTTP + Playwright 无头 Chromium 全交互冒烟与 60s 稳态验证
+python "E:\Dev\Games\tundra-greenhouse\tools\playwright_smoke.py" --docs "E:\Dev\Games\tundra-greenhouse\docs" --screenshot "E:\Dev\Games\ops\evidence\tundra-greenhouse-20261215.png" --soak-sec 60
 ```
 
 ## 目录结构

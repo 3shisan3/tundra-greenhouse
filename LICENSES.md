@@ -2,7 +2,7 @@
 
 本项目（冰原暖房 / `tundra-greenhouse`）原创代码采用 MIT 许可；以下所有第三方美术、图标、音效与字体均来自共享素材库 `E:\Dev\Assets\` 且满足合规白名单（CC0 / OFL）。
 
-共登记第三方文件 **49** 个（CC0 素材 48 个 + OFL 字体子集 1 个）。
+共登记第三方文件 **60** 个（CC0 素材 59 个 + OFL 字体子集 1 个）。
 
 | 项目内路径 | 素材包与原文件 | 官方来源 URL | 作者 | 许可 |
 |---|---|---|---|---|
@@ -22,6 +22,11 @@
 | `assets/sprites/env/crop_stage_2.png` | Kenney Sci-Fi RTS (`PNG/Retina/Environment/scifiEnvironment_15.png`) | https://kenney.nl/assets/sci-fi-rts | Kenney | CC0 1.0 |
 | `assets/sprites/env/crop_berry_1.png` | Kenney Sci-Fi RTS (`PNG/Retina/Environment/scifiEnvironment_18.png`) | https://kenney.nl/assets/sci-fi-rts | Kenney | CC0 1.0 |
 | `assets/sprites/env/crop_berry_2.png` | Kenney Sci-Fi RTS (`PNG/Retina/Environment/scifiEnvironment_19.png`) | https://kenney.nl/assets/sci-fi-rts | Kenney | CC0 1.0 |
+| `assets/sprites/env/crop_moss_1.png` | Kenney Sci-Fi RTS (`PNG/Retina/Environment/scifiEnvironment_01.png`) | https://kenney.nl/assets/sci-fi-rts | Kenney | CC0 1.0 |
+| `assets/sprites/env/crop_moss_2.png` | Kenney Sci-Fi RTS (`PNG/Retina/Environment/scifiEnvironment_12.png`) | https://kenney.nl/assets/sci-fi-rts | Kenney | CC0 1.0 |
+| `assets/sprites/env/crop_gold_2.png` | Kenney Sci-Fi RTS (`PNG/Retina/Environment/scifiEnvironment_13.png`) | https://kenney.nl/assets/sci-fi-rts | Kenney | CC0 1.0 |
+| `assets/sprites/env/crop_spire_1.png` | Kenney Sci-Fi RTS (`PNG/Retina/Environment/scifiEnvironment_16.png`) | https://kenney.nl/assets/sci-fi-rts | Kenney | CC0 1.0 |
+| `assets/sprites/env/crop_spire_2.png` | Kenney Sci-Fi RTS (`PNG/Retina/Environment/scifiEnvironment_17.png`) | https://kenney.nl/assets/sci-fi-rts | Kenney | CC0 1.0 |
 | `assets/sprites/modules/reactor.png` | Kenney Sci-Fi RTS (`PNG/Retina/Structure/scifiStructure_08.png`) | https://kenney.nl/assets/sci-fi-rts | Kenney | CC0 1.0 |
 | `assets/sprites/modules/comm_tower.png` | Kenney Sci-Fi RTS (`PNG/Retina/Structure/scifiStructure_16.png`) | https://kenney.nl/assets/sci-fi-rts | Kenney | CC0 1.0 |
 | `assets/sprites/modules/kitchen_hub.png` | Kenney Sci-Fi RTS (`PNG/Retina/Structure/scifiStructure_06.png`) | https://kenney.nl/assets/sci-fi-rts | Kenney | CC0 1.0 |
@@ -48,7 +53,13 @@
 | `assets/icons/ico_audio_off.png` | Kenney Game Icons (`PNG/White/1x/audioOff.png`) | https://kenney.nl/assets/game-icons | Kenney | CC0 1.0 |
 | `assets/icons/ico_return.png` | Kenney Game Icons (`PNG/White/1x/return.png`) | https://kenney.nl/assets/game-icons | Kenney | CC0 1.0 |
 | `assets/icons/ico_info.png` | Kenney Game Icons (`PNG/White/1x/information.png`) | https://kenney.nl/assets/game-icons | Kenney | CC0 1.0 |
+| `assets/icons/ico_arrow_up.png` | Kenney Game Icons (`PNG/White/1x/arrowUp.png`) | https://kenney.nl/assets/game-icons | Kenney | CC0 1.0 |
+| `assets/icons/ico_arrow_down.png` | Kenney Game Icons (`PNG/White/1x/arrowDown.png`) | https://kenney.nl/assets/game-icons | Kenney | CC0 1.0 |
+| `assets/icons/ico_layer.png` | Kenney Game Icons (`PNG/White/1x/contrast.png`) | https://kenney.nl/assets/game-icons | Kenney | CC0 1.0 |
+| `assets/icons/ico_signal.png` | Kenney Game Icons (`PNG/White/1x/signal3.png`) | https://kenney.nl/assets/game-icons | Kenney | CC0 1.0 |
 | `assets/audio/sfx_click.ogg` | Kenney Interface Sounds (`Audio/click_002.ogg`) | https://kenney.nl/assets/interface-sounds | Kenney | CC0 1.0 |
+| `assets/audio/sfx_select.ogg` | Kenney Interface Sounds (`Audio/select_002.ogg`) | https://kenney.nl/assets/interface-sounds | Kenney | CC0 1.0 |
+| `assets/audio/sfx_toggle.ogg` | Kenney Interface Sounds (`Audio/toggle_001.ogg`) | https://kenney.nl/assets/interface-sounds | Kenney | CC0 1.0 |
 | `assets/audio/sfx_build.ogg` | Kenney Interface Sounds (`Audio/confirmation_001.ogg`) | https://kenney.nl/assets/interface-sounds | Kenney | CC0 1.0 |
 | `assets/audio/sfx_demolish.ogg` | Kenney Interface Sounds (`Audio/drop_002.ogg`) | https://kenney.nl/assets/interface-sounds | Kenney | CC0 1.0 |
 | `assets/audio/sfx_harvest.ogg` | Kenney Interface Sounds (`Audio/confirmation_003.ogg`) | https://kenney.nl/assets/interface-sounds | Kenney | CC0 1.0 |

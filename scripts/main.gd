@@ -10,22 +10,59 @@ var sfx: SfxPlayer
 
 var _panning: bool = false
 var _pan_last_mouse: Vector2 = Vector2.ZERO
+var _mouse_screen_pos: Vector2 = Vector2(-1000, -1000)
+var _hovered_dock_id: String = ""
+var _hovered_dock_control: Control = null
+var _crew_collapsed: bool = false
+
 var _ui_root: Control
+var _top_panel: PanelContainer
+var _bot_panel: PanelContainer
+var _right_vbox: VBoxContainer
+
 var _top_day_label: Label
+var _slot_progress_bar: ProgressBar
 var _top_power_label: Label
 var _top_temp_label: Label
 var _top_res_label: Label
 var _top_comm_label: Label
+var _comm_progress_bar: ProgressBar
+
 var _btn_pause: Button
 var _btn_1x: Button
 var _btn_2x: Button
 var _btn_heat: Button
+var _btn_light: Button
+var _btn_hum: Button
+var _btn_co2: Button
 var _btn_mute: Button
 var _btn_crop: Button
 var _tool_buttons: Dictionary = {}
+
 var _inspector_title: Label
 var _inspector_body: Label
-var _crew_rows: Array[Label] = []
+var _inspector_status_label: Label
+var _inspector_crop_btn: Button
+
+var _crew_toggle_btn: Button
+var _crew_title_label: Label
+var _crew_collapsed_summary: Label
+var _crew_list_box: VBoxContainer
+var _crew_cards: Array[Dictionary] = []
+
+var _legend_panel: PanelContainer
+var _legend_title: Label
+var _legend_stops_box: HBoxContainer
+
+var _hover_card: PanelContainer
+var _hover_card_title: Label
+var _hover_card_body: Label
+var _hover_card_status: Label
+var _last_hover_info: Dictionary = {"visible": false, "blocked": false, "reason": ""}
+
+var _pause_overlay: Control
+var _pause_sub_label: Label
+
 var _outcome_overlay: ColorRect
 var _outcome_title: Label
 var _outcome_body: Label
@@ -33,6 +70,7 @@ var _toast_panel: PanelContainer
 var _toast_label: Label
 var _toast_timer: float = 0.0
 var _hud_refresh_timer: float = 0.0
+var _frame_count: int = 0
 
 
 func _ready() -> void:
@@ -57,6 +95,7 @@ func _ready() -> void:
 	_build_hud()
 	_select_tool("inspect")
 	_refresh_hud()
+	_publish_web_state()
 
 
 func _center_camera() -> void:
@@ -67,12 +106,14 @@ func _center_camera() -> void:
 
 
 func _process(delta: float) -> void:
+	_frame_count += 1
 	_handle_camera_keys(delta)
 	sim.step(delta)
 	_hud_refresh_timer += delta
-	if _hud_refresh_timer >= 0.15:
+	if _hud_refresh_timer >= 0.12:
 		_hud_refresh_timer = 0.0
 		_refresh_hud()
+		_publish_web_state()
 	if _toast_timer > 0.0:
 		_toast_timer -= delta
 		if _toast_timer <= 0.0 and _toast_panel != null:
@@ -101,6 +142,11 @@ func _clamp_camera() -> void:
 	camera.position.y = clampf(camera.position.y, 80.0, map_h - 80.0)
 
 
+func _input(event: InputEvent) -> void:
+	if event is InputEventMouseMotion:
+		_mouse_screen_pos = (event as InputEventMouseMotion).position
+
+
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventMouseMotion:
 		var mm := event as InputEventMouseMotion
@@ -111,6 +157,8 @@ func _unhandled_input(event: InputEvent) -> void:
 			_clamp_camera()
 		var world_pos := get_global_mouse_position()
 		view.hover_cell = sim.grid.world_to_cell(world_pos)
+		_refresh_hover_card()
+		_publish_web_state()
 		return
 
 	if event is InputEventMouseButton:
@@ -125,7 +173,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			if mb.pressed:
 				if mb.button_index == MOUSE_BUTTON_RIGHT and view.active_tool != "inspect":
 					_select_tool("inspect")
-					sfx.play("click")
+					sfx.play("select")
 				_panning = true
 				_pan_last_mouse = mb.position
 			else:
@@ -142,44 +190,70 @@ func _unhandled_input(event: InputEvent) -> void:
 		match ke.keycode:
 			KEY_SPACE:
 				sim.toggle_pause()
-				sfx.play("click")
+				sfx.play("toggle")
+				_refresh_hud()
+				_publish_web_state()
+				get_viewport().set_input_as_handled()
 			KEY_ESCAPE, KEY_0:
 				_select_tool("inspect")
-				sfx.play("click")
+				sfx.play("select")
+				_publish_web_state()
 			KEY_1:
 				_select_tool("planter")
-				sfx.play("click")
+				sfx.play("select")
+				_publish_web_state()
 			KEY_2:
 				_select_tool("grow_lamp")
-				sfx.play("click")
+				sfx.play("select")
+				_publish_web_state()
 			KEY_3:
 				_select_tool("heater")
-				sfx.play("click")
+				sfx.play("select")
+				_publish_web_state()
 			KEY_4:
 				_select_tool("dehumidifier")
-				sfx.play("click")
+				sfx.play("select")
+				_publish_web_state()
 			KEY_5:
 				_select_tool("battery")
-				sfx.play("click")
+				sfx.play("select")
+				_publish_web_state()
 			KEY_6:
 				_select_tool("rest_pod")
-				sfx.play("click")
+				sfx.play("select")
+				_publish_web_state()
 			KEY_X:
 				_select_tool("demolish")
-				sfx.play("click")
+				sfx.play("select")
+				_publish_web_state()
 			KEY_H:
-				_toggle_heatmap()
+				toggle_overlay(GreenhouseView.OVERLAY_THERMAL)
+			KEY_L:
+				toggle_overlay(GreenhouseView.OVERLAY_LIGHT)
+			KEY_U:
+				toggle_overlay(GreenhouseView.OVERLAY_HUMIDITY)
+			KEY_O:
+				toggle_overlay(GreenhouseView.OVERLAY_CO2)
+			KEY_V:
+				_cycle_selected_planter_crop()
+			KEY_TAB:
+				toggle_crew_collapsed()
+				get_viewport().set_input_as_handled()
 			KEY_C:
 				var cid := sim.cycle_selected_crop()
 				var cname := String(config_loader.get_crop(cid).get("name", cid))
 				_show_toast("默认作物切换为：%s" % cname, false)
 				sfx.play("click")
+				_refresh_hud()
+				_publish_web_state()
 			KEY_M:
 				_toggle_mute()
 			KEY_R:
 				sim.reset()
 				_show_toast("温室站已重置至第 1 天", false)
 				sfx.play("click")
+				_refresh_hud()
+				_publish_web_state()
 
 
 func _zoom_camera(factor: float) -> void:
@@ -206,6 +280,7 @@ func _on_grid_left_click(cell: Vector2i) -> void:
 		var res := sim.try_build(cell.x, cell.y, view.active_tool)
 		sfx.play("build" if bool(res.get("ok", false)) else "error")
 	_refresh_hud()
+	_publish_web_state()
 
 
 func _select_tool(tool_id: String) -> void:
@@ -216,21 +291,68 @@ func _select_tool(tool_id: String) -> void:
 	_refresh_hud()
 
 
-func _toggle_heatmap() -> void:
-	view.show_heatmap = not view.show_heatmap
-	if _btn_heat != null:
-		_btn_heat.button_pressed = view.show_heatmap
-	_show_toast("温度热力视图：%s" % ("开启" if view.show_heatmap else "关闭"), false)
-	sfx.play("click")
+func toggle_overlay(mode: String) -> String:
+	var new_mode := view.toggle_overlay_mode(mode)
+	match new_mode:
+		GreenhouseView.OVERLAY_THERMAL:
+			_show_toast("图层切换：温度热力层（快捷键 H）", false)
+		GreenhouseView.OVERLAY_LIGHT:
+			_show_toast("图层切换：光照分布层（快捷键 L）", false)
+		GreenhouseView.OVERLAY_HUMIDITY:
+			_show_toast("图层切换：空气湿度层（快捷键 U）", false)
+		GreenhouseView.OVERLAY_CO2:
+			_show_toast("图层切换：二氧化碳层（快捷键 O）", false)
+		_:
+			_show_toast("图层切换：常规视图", false)
+	sfx.play("toggle")
+	_refresh_hud()
+	_publish_web_state()
+	return new_mode
+
+
+func _cycle_selected_planter_crop() -> void:
+	var cell := view.selected_cell
+	if not sim.grid.in_bounds(cell.x, cell.y):
+		cell = view.hover_cell
+	if not sim.grid.in_bounds(cell.x, cell.y):
+		return
+	var res := sim.cycle_planter_crop(cell.x, cell.y)
+	sfx.play("click" if bool(res.get("ok", false)) else "error")
+	_refresh_hud()
+	_publish_web_state()
+
+
+func toggle_crew_collapsed() -> bool:
+	_crew_collapsed = not _crew_collapsed
+	sfx.play("toggle")
+	_refresh_hud()
+	_publish_web_state()
+	return _crew_collapsed
 
 
 func _toggle_mute() -> void:
 	var m := sfx.toggle_mute()
+	if not m:
+		sfx.play("toggle")
 	if _btn_mute != null:
 		_btn_mute.text = "静音" if m else "音效"
 		var ic := "res://assets/icons/ico_audio_off.png" if m else "res://assets/icons/ico_audio_on.png"
 		if ResourceLoader.exists(ic):
 			_btn_mute.icon = load(ic)
+	_show_toast("音频状态：%s" % ("已静音" if m else "音效开启"), false)
+	_publish_web_state()
+
+
+func _focus_crew(crew_idx: int) -> void:
+	if sim == null or crew_idx < 0 or crew_idx >= sim.crew_agents.size():
+		return
+	var ag: Dictionary = sim.crew_agents[crew_idx]
+	var pos: Vector2 = ag["pos"]
+	camera.position = pos + Vector2(64.0, 0.0)
+	_clamp_camera()
+	view.selected_cell = sim.grid.world_to_cell(pos)
+	sfx.play("click")
+	_refresh_hud()
 
 
 func _on_sim_state_changed() -> void:
@@ -252,6 +374,8 @@ func _on_outcome_changed(outcome: String, reason: String) -> void:
 		_outcome_overlay.visible = false
 		return
 	_outcome_overlay.visible = true
+	if _pause_overlay != null:
+		_pause_overlay.visible = false
 	if outcome == "victory":
 		_outcome_title.text = "求救信号已接通 · 生存胜利"
 		_outcome_title.add_theme_color_override("font_color", Color(0.45, 0.96, 0.62))
@@ -263,6 +387,7 @@ func _on_outcome_changed(outcome: String, reason: String) -> void:
 	_outcome_body.text = "%s\n\n存活天数：第 %d/%d 天 ｜ 幸存队员：%d/4\n通讯进度：%.0f%% ｜ 累计收获：%d 次" % [
 		reason, sim.day, sim.target_days, sim.alive_crew_count, sim.comm_repair_pct, sim.total_harvested
 	]
+	_publish_web_state()
 
 
 func _show_toast(text: String, is_error: bool) -> void:
@@ -278,26 +403,33 @@ func _show_toast(text: String, is_error: bool) -> void:
 	_toast_timer = 2.6
 
 
-func _make_panel_style(bg: Color, border: Color, radius: int = 8) -> StyleBoxFlat:
+func _make_panel_style(bg: Color, border: Color, radius: int = 8, pad_h: int = 10, pad_v: int = 6) -> StyleBoxFlat:
 	var sb := StyleBoxFlat.new()
 	sb.bg_color = bg
 	sb.border_color = border
 	sb.set_border_width_all(1)
 	sb.set_corner_radius_all(radius)
-	sb.content_margin_left = 10
-	sb.content_margin_right = 10
-	sb.content_margin_top = 6
-	sb.content_margin_bottom = 6
+	sb.content_margin_left = pad_h
+	sb.content_margin_right = pad_h
+	sb.content_margin_top = pad_v
+	sb.content_margin_bottom = pad_v
 	return sb
 
 
-func _style_button(btn: Button, accent: Color = Color(0.36, 0.78, 0.98, 0.85)) -> void:
-	btn.add_theme_stylebox_override("normal", _make_panel_style(Color(0.10, 0.16, 0.24, 0.92), Color(0.28, 0.44, 0.60, 0.75), 6))
-	btn.add_theme_stylebox_override("hover", _make_panel_style(Color(0.15, 0.24, 0.36, 0.96), accent, 6))
-	btn.add_theme_stylebox_override("pressed", _make_panel_style(Color(0.16, 0.34, 0.48, 0.98), Color(0.98, 0.86, 0.35, 1.0), 6))
+func _make_bar_style(col: Color, radius: int = 3) -> StyleBoxFlat:
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = col
+	sb.set_corner_radius_all(radius)
+	return sb
+
+
+func _style_button(btn: Button, accent: Color = Color(0.36, 0.78, 0.98, 0.85), pad_h: int = 8, pad_v: int = 4) -> void:
+	btn.add_theme_stylebox_override("normal", _make_panel_style(Color(0.10, 0.16, 0.24, 0.92), Color(0.28, 0.44, 0.60, 0.75), 6, pad_h, pad_v))
+	btn.add_theme_stylebox_override("hover", _make_panel_style(Color(0.15, 0.24, 0.36, 0.96), accent, 6, pad_h, pad_v))
+	btn.add_theme_stylebox_override("pressed", _make_panel_style(Color(0.16, 0.34, 0.48, 0.98), Color(0.98, 0.86, 0.35, 1.0), 6, pad_h, pad_v))
 	btn.add_theme_color_override("font_color", Color(0.92, 0.96, 1.0))
 	btn.add_theme_color_override("font_pressed_color", Color(1.0, 0.94, 0.62))
-	btn.add_theme_font_size_override("font_size", 13)
+	btn.add_theme_font_size_override("font_size", 12)
 	btn.focus_mode = Control.FOCUS_NONE
 
 
@@ -307,21 +439,22 @@ func _build_hud() -> void:
 	_ui_root.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	hud_layer.add_child(_ui_root)
 
-	# --- TOP BAR ---
-	var top_panel := PanelContainer.new()
-	top_panel.anchor_left = 0.0
-	top_panel.anchor_right = 1.0
-	top_panel.anchor_top = 0.0
-	top_panel.offset_left = 10
-	top_panel.offset_right = -10
-	top_panel.offset_top = 8
-	top_panel.offset_bottom = 56
-	top_panel.add_theme_stylebox_override("panel", _make_panel_style(Color(0.06, 0.11, 0.18, 0.92), Color(0.30, 0.56, 0.76, 0.8)))
-	_ui_root.add_child(top_panel)
+	# --- 1. TOP TELEMETRY BAR ---
+	_top_panel = PanelContainer.new()
+	_top_panel.anchor_left = 0.0
+	_top_panel.anchor_right = 1.0
+	_top_panel.anchor_top = 0.0
+	_top_panel.offset_left = 10
+	_top_panel.offset_right = -10
+	_top_panel.offset_top = 8
+	_top_panel.offset_bottom = 58
+	_top_panel.add_theme_stylebox_override("panel", _make_panel_style(Color(0.06, 0.11, 0.18, 0.93), Color(0.30, 0.56, 0.76, 0.82), 8, 10, 5))
+	_ui_root.add_child(_top_panel)
 
 	var top_hbox := HBoxContainer.new()
-	top_hbox.add_theme_constant_override("separation", 9)
-	top_panel.add_child(top_hbox)
+	top_hbox.add_theme_constant_override("separation", 10)
+	top_hbox.alignment = BoxContainer.ALIGNMENT_CENTER
+	_top_panel.add_child(top_hbox)
 
 	var brand := Label.new()
 	brand.text = "冰原暖房"
@@ -329,46 +462,110 @@ func _build_hud() -> void:
 	brand.add_theme_color_override("font_color", Color(0.58, 0.90, 1.0))
 	top_hbox.add_child(brand)
 
+	# Day + slot progress bar
+	var day_vbox := VBoxContainer.new()
+	day_vbox.add_theme_constant_override("separation", 2)
+	day_vbox.alignment = BoxContainer.ALIGNMENT_CENTER
 	_top_day_label = _make_stat_label(Color(0.96, 0.94, 0.76))
+	day_vbox.add_child(_top_day_label)
+	_slot_progress_bar = ProgressBar.new()
+	_slot_progress_bar.min_value = 0.0
+	_slot_progress_bar.max_value = 100.0
+	_slot_progress_bar.show_percentage = false
+	_slot_progress_bar.custom_minimum_size = Vector2(138, 4)
+	_slot_progress_bar.add_theme_stylebox_override("background", _make_bar_style(Color(0.12, 0.18, 0.26, 0.95), 2))
+	_slot_progress_bar.add_theme_stylebox_override("fill", _make_bar_style(Color(0.94, 0.86, 0.44, 0.95), 2))
+	day_vbox.add_child(_slot_progress_bar)
+	top_hbox.add_child(day_vbox)
+
+	# Power with icon
+	var pwr_box := HBoxContainer.new()
+	pwr_box.add_theme_constant_override("separation", 4)
+	pwr_box.alignment = BoxContainer.ALIGNMENT_CENTER
+	var pwr_ico := _make_icon_rect("res://assets/icons/ico_power.png", 16, Color(0.52, 0.92, 1.0))
+	pwr_ico.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	pwr_box.add_child(pwr_ico)
 	_top_power_label = _make_stat_label(Color(0.52, 0.92, 1.0))
+	pwr_box.add_child(_top_power_label)
+	top_hbox.add_child(pwr_box)
+
 	_top_temp_label = _make_stat_label(Color(1.0, 0.76, 0.44))
+	top_hbox.add_child(_top_temp_label)
+
 	_top_res_label = _make_stat_label(Color(0.60, 0.96, 0.68))
+	top_hbox.add_child(_top_res_label)
+
+	# Comm progress block with icon + progress bar
+	var comm_box := HBoxContainer.new()
+	comm_box.add_theme_constant_override("separation", 5)
+	comm_box.alignment = BoxContainer.ALIGNMENT_CENTER
+	var sig_ico := _make_icon_rect("res://assets/icons/ico_signal.png", 16, Color(0.84, 0.78, 1.0))
+	sig_ico.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	comm_box.add_child(sig_ico)
+	var comm_vbox := VBoxContainer.new()
+	comm_vbox.add_theme_constant_override("separation", 2)
+	comm_vbox.alignment = BoxContainer.ALIGNMENT_CENTER
 	_top_comm_label = _make_stat_label(Color(0.84, 0.78, 1.0))
-	for lbl in [_top_day_label, _top_power_label, _top_temp_label, _top_res_label, _top_comm_label]:
-		top_hbox.add_child(lbl)
+	comm_vbox.add_child(_top_comm_label)
+	_comm_progress_bar = ProgressBar.new()
+	_comm_progress_bar.min_value = 0.0
+	_comm_progress_bar.max_value = 100.0
+	_comm_progress_bar.show_percentage = false
+	_comm_progress_bar.custom_minimum_size = Vector2(88, 5)
+	_comm_progress_bar.add_theme_stylebox_override("background", _make_bar_style(Color(0.12, 0.16, 0.28, 0.95), 2))
+	_comm_progress_bar.add_theme_stylebox_override("fill", _make_bar_style(Color(0.62, 0.74, 1.0, 0.98), 2))
+	comm_vbox.add_child(_comm_progress_bar)
+	comm_box.add_child(comm_vbox)
+	top_hbox.add_child(comm_box)
 
 	var spacer := Control.new()
 	spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	top_hbox.add_child(spacer)
 
-	_btn_pause = _make_action_btn("停", "res://assets/icons/ico_pause.png", true, func(): sim.set_speed(0.0); sfx.play("click"); _refresh_hud(), 56)
-	_btn_1x = _make_action_btn("1x", "res://assets/icons/ico_play.png", true, func(): sim.set_speed(1.0); sfx.play("click"); _refresh_hud(), 56)
-	_btn_2x = _make_action_btn("2x", "res://assets/icons/ico_fast.png", true, func(): sim.set_speed(2.0); sfx.play("click"); _refresh_hud(), 56)
-	_btn_heat = _make_action_btn("热力", "res://assets/icons/ico_info.png", true, func(): _toggle_heatmap(), 74)
-	_btn_mute = _make_action_btn("音效", "res://assets/icons/ico_audio_on.png", false, func(): _toggle_mute(), 74)
-	var btn_reset := _make_action_btn("重置", "res://assets/icons/ico_return.png", false, func(): sim.reset(); _show_toast("温室站已重置至第 1 天", false); sfx.play("click"); _refresh_hud(), 74)
-	for b in [_btn_pause, _btn_1x, _btn_2x, _btn_heat, _btn_mute, btn_reset]:
+	_btn_heat = _make_action_btn("热[H]", "", true, func(): toggle_overlay(GreenhouseView.OVERLAY_THERMAL), 52)
+	_btn_light = _make_action_btn("光[L]", "", true, func(): toggle_overlay(GreenhouseView.OVERLAY_LIGHT), 52)
+	_btn_hum = _make_action_btn("湿[U]", "", true, func(): toggle_overlay(GreenhouseView.OVERLAY_HUMIDITY), 52)
+	_btn_co2 = _make_action_btn("碳[O]", "", true, func(): toggle_overlay(GreenhouseView.OVERLAY_CO2), 52)
+	_btn_heat.tooltip_text = "切换温度热力层（快捷键 H）"
+	_btn_light.tooltip_text = "切换光照分布层（快捷键 L）"
+	_btn_hum.tooltip_text = "切换空气湿度层（快捷键 U）"
+	_btn_co2.tooltip_text = "切换二氧化碳浓度层（快捷键 O）"
+	_btn_mute = _make_action_btn("音效", "res://assets/icons/ico_audio_on.png", false, func(): _toggle_mute(), 66)
+	var btn_reset := _make_action_btn("重置", "res://assets/icons/ico_return.png", false, func():
+		sim.reset()
+		_show_toast("温室站已重置至第 1 天", false)
+		sfx.play("click")
+		_refresh_hud()
+		_publish_web_state()
+	, 66)
+	for b in [_btn_heat, _btn_light, _btn_hum, _btn_co2, _btn_mute, btn_reset]:
 		top_hbox.add_child(b)
 
-	# --- RIGHT INSPECTOR CARD ---
+	# --- 2. RIGHT SIDE STACK (INSPECTOR + COLLAPSIBLE CREW PANEL) ---
+	_right_vbox = VBoxContainer.new()
+	_right_vbox.anchor_left = 1.0
+	_right_vbox.anchor_right = 1.0
+	_right_vbox.anchor_top = 0.0
+	_right_vbox.offset_left = -258
+	_right_vbox.offset_right = -10
+	_right_vbox.offset_top = 66
+	_right_vbox.offset_bottom = 618
+	_right_vbox.add_theme_constant_override("separation", 8)
+	_right_vbox.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_ui_root.add_child(_right_vbox)
+
+	# Inspector Panel
 	var insp_panel := PanelContainer.new()
-	insp_panel.anchor_left = 1.0
-	insp_panel.anchor_right = 1.0
-	insp_panel.anchor_top = 0.0
-	insp_panel.offset_left = -246
-	insp_panel.offset_right = -10
-	insp_panel.offset_top = 64
-	insp_panel.offset_bottom = 248
-	insp_panel.add_theme_stylebox_override("panel", _make_panel_style(Color(0.06, 0.11, 0.18, 0.90), Color(0.30, 0.54, 0.74, 0.78)))
-	_ui_root.add_child(insp_panel)
+	insp_panel.add_theme_stylebox_override("panel", _make_panel_style(Color(0.06, 0.11, 0.18, 0.91), Color(0.30, 0.54, 0.74, 0.80)))
+	_right_vbox.add_child(insp_panel)
 
 	var insp_vbox := VBoxContainer.new()
-	insp_vbox.add_theme_constant_override("separation", 5)
+	insp_vbox.add_theme_constant_override("separation", 4)
 	insp_panel.add_child(insp_vbox)
 
 	_inspector_title = Label.new()
 	_inspector_title.text = "温室格检视"
-	_inspector_title.add_theme_font_size_override("font_size", 15)
+	_inspector_title.add_theme_font_size_override("font_size", 14)
 	_inspector_title.add_theme_color_override("font_color", Color(0.66, 0.90, 1.0))
 	insp_vbox.add_child(_inspector_title)
 
@@ -378,40 +575,182 @@ func _build_hud() -> void:
 	_inspector_body.add_theme_color_override("font_color", Color(0.86, 0.92, 0.98))
 	insp_vbox.add_child(_inspector_body)
 
-	# --- RIGHT CREW STATUS PANEL ---
+	_inspector_status_label = Label.new()
+	_inspector_status_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_inspector_status_label.add_theme_font_size_override("font_size", 12)
+	_inspector_status_label.visible = false
+	insp_vbox.add_child(_inspector_status_label)
+
+	_inspector_crop_btn = _make_action_btn("切换本架作物 [V]", "res://assets/icons/ico_wrench.png", false, func(): _cycle_selected_planter_crop(), 160)
+	_inspector_crop_btn.custom_minimum_size = Vector2(160, 26)
+	_inspector_crop_btn.visible = false
+	insp_vbox.add_child(_inspector_crop_btn)
+
+	# Collapsible Crew Panel
 	var crew_panel := PanelContainer.new()
-	crew_panel.anchor_left = 1.0
-	crew_panel.anchor_right = 1.0
-	crew_panel.anchor_top = 0.0
-	crew_panel.offset_left = -246
-	crew_panel.offset_right = -10
-	crew_panel.offset_top = 256
-	crew_panel.offset_bottom = 428
-	crew_panel.add_theme_stylebox_override("panel", _make_panel_style(Color(0.06, 0.11, 0.18, 0.90), Color(0.30, 0.54, 0.74, 0.78)))
-	_ui_root.add_child(crew_panel)
+	crew_panel.add_theme_stylebox_override("panel", _make_panel_style(Color(0.06, 0.11, 0.18, 0.91), Color(0.30, 0.54, 0.74, 0.80)))
+	_right_vbox.add_child(crew_panel)
 
 	var crew_vbox := VBoxContainer.new()
-	crew_vbox.add_theme_constant_override("separation", 4)
+	crew_vbox.add_theme_constant_override("separation", 5)
 	crew_panel.add_child(crew_vbox)
 
-	var crew_hdr := Label.new()
-	crew_hdr.text = "队员状态（饱食 / 体温 / 士气）"
-	crew_hdr.add_theme_font_size_override("font_size", 13)
-	crew_hdr.add_theme_color_override("font_color", Color(0.66, 0.90, 1.0))
-	crew_vbox.add_child(crew_hdr)
+	var crew_hdr_row := HBoxContainer.new()
+	crew_hdr_row.add_theme_constant_override("separation", 6)
+	crew_vbox.add_child(crew_hdr_row)
 
-	_crew_rows.clear()
-	for _i in range(4):
-		var rl := Label.new()
-		rl.add_theme_font_size_override("font_size", 12)
-		rl.add_theme_color_override("font_color", Color(0.90, 0.95, 1.0))
-		crew_vbox.add_child(rl)
-		_crew_rows.append(rl)
+	crew_hdr_row.add_child(_make_icon_rect("res://assets/icons/ico_crew.png", 16, Color(0.66, 0.90, 1.0)))
 
-	# --- OUTCOME MODAL OVERLAY ---
+	_crew_title_label = Label.new()
+	_crew_title_label.text = "队员详情 (4/4)"
+	_crew_title_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_crew_title_label.add_theme_font_size_override("font_size", 13)
+	_crew_title_label.add_theme_color_override("font_color", Color(0.66, 0.90, 1.0))
+	crew_hdr_row.add_child(_crew_title_label)
+
+	_crew_toggle_btn = _make_action_btn("收起", "res://assets/icons/ico_arrow_up.png", false, func(): toggle_crew_collapsed(), 66)
+	_crew_toggle_btn.custom_minimum_size = Vector2(66, 24)
+	_crew_toggle_btn.tooltip_text = "折叠或展开队员状态详情（快捷键 Tab）"
+	crew_hdr_row.add_child(_crew_toggle_btn)
+
+	_crew_collapsed_summary = Label.new()
+	_crew_collapsed_summary.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_crew_collapsed_summary.add_theme_font_size_override("font_size", 12)
+	_crew_collapsed_summary.add_theme_color_override("font_color", Color(0.86, 0.94, 1.0))
+	_crew_collapsed_summary.visible = false
+	crew_vbox.add_child(_crew_collapsed_summary)
+
+	_crew_list_box = VBoxContainer.new()
+	_crew_list_box.add_theme_constant_override("separation", 5)
+	crew_vbox.add_child(_crew_list_box)
+
+	_crew_cards.clear()
+	for i in range(4):
+		var cdef: Dictionary = config_loader.crew_defs[i] if i < config_loader.crew_defs.size() else {}
+		var card := _build_crew_card(i, cdef)
+		_crew_list_box.add_child(card["panel"])
+		_crew_cards.append(card)
+
+	# --- 3. OVERLAY LEGEND BAR (BOTTOM-LEFT) ---
+	_legend_panel = PanelContainer.new()
+	_legend_panel.anchor_left = 0.0
+	_legend_panel.anchor_top = 1.0
+	_legend_panel.anchor_bottom = 1.0
+	_legend_panel.offset_left = 10
+	_legend_panel.offset_right = 460
+	_legend_panel.offset_top = -128
+	_legend_panel.offset_bottom = -92
+	_legend_panel.add_theme_stylebox_override("panel", _make_panel_style(Color(0.06, 0.11, 0.18, 0.92), Color(0.45, 0.78, 0.98, 0.85), 6, 10, 4))
+	_legend_panel.visible = false
+	_ui_root.add_child(_legend_panel)
+
+	var leg_hbox := HBoxContainer.new()
+	leg_hbox.add_theme_constant_override("separation", 8)
+	_legend_panel.add_child(leg_hbox)
+
+	_legend_title = Label.new()
+	_legend_title.add_theme_font_size_override("font_size", 12)
+	_legend_title.add_theme_color_override("font_color", Color(0.95, 0.96, 1.0))
+	leg_hbox.add_child(_legend_title)
+
+	_legend_stops_box = HBoxContainer.new()
+	_legend_stops_box.add_theme_constant_override("separation", 8)
+	_legend_stops_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	leg_hbox.add_child(_legend_stops_box)
+
+	var close_leg := _make_action_btn("关", "", false, func(): toggle_overlay(view.overlay_mode), 34)
+	close_leg.custom_minimum_size = Vector2(34, 22)
+	leg_hbox.add_child(close_leg)
+
+	# --- 4. PAUSE OVERLAY MASK ---
+	_pause_overlay = Control.new()
+	_pause_overlay.anchor_left = 0.0
+	_pause_overlay.anchor_right = 1.0
+	_pause_overlay.anchor_top = 0.0
+	_pause_overlay.anchor_bottom = 1.0
+	_pause_overlay.offset_top = 60
+	_pause_overlay.offset_bottom = -88
+	_pause_overlay.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_pause_overlay.visible = false
+	_ui_root.add_child(_pause_overlay)
+
+	var pause_veil := ColorRect.new()
+	pause_veil.set_anchors_preset(Control.PRESET_FULL_RECT)
+	pause_veil.color = Color(0.02, 0.06, 0.12, 0.36)
+	pause_veil.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_pause_overlay.add_child(pause_veil)
+
+	var pause_frame := Panel.new()
+	pause_frame.set_anchors_preset(Control.PRESET_FULL_RECT)
+	pause_frame.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var pframe_sb := StyleBoxFlat.new()
+	pframe_sb.bg_color = Color(0, 0, 0, 0)
+	pframe_sb.border_color = Color(0.98, 0.84, 0.36, 0.65)
+	pframe_sb.set_border_width_all(3)
+	pause_frame.add_theme_stylebox_override("panel", pframe_sb)
+	_pause_overlay.add_child(pause_frame)
+
+	var pause_card := PanelContainer.new()
+	pause_card.anchor_left = 0.5
+	pause_card.anchor_right = 0.5
+	pause_card.anchor_top = 0.5
+	pause_card.anchor_bottom = 0.5
+	pause_card.offset_left = -210
+	pause_card.offset_right = 120
+	pause_card.offset_top = -78
+	pause_card.offset_bottom = 78
+	pause_card.add_theme_stylebox_override("panel", _make_panel_style(Color(0.06, 0.12, 0.20, 0.96), Color(0.98, 0.84, 0.36, 0.92), 10, 16, 12))
+	_pause_overlay.add_child(pause_card)
+
+	var pvbox := VBoxContainer.new()
+	pvbox.add_theme_constant_override("separation", 8)
+	pvbox.alignment = BoxContainer.ALIGNMENT_CENTER
+	pause_card.add_child(pvbox)
+
+	var ptitle := Label.new()
+	ptitle.text = "模拟已暂停"
+	ptitle.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	ptitle.add_theme_font_size_override("font_size", 20)
+	ptitle.add_theme_color_override("font_color", Color(1.0, 0.90, 0.44))
+	pvbox.add_child(ptitle)
+
+	_pause_sub_label = Label.new()
+	_pause_sub_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_pause_sub_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_pause_sub_label.add_theme_font_size_override("font_size", 12)
+	_pause_sub_label.add_theme_color_override("font_color", Color(0.86, 0.93, 1.0))
+	pvbox.add_child(_pause_sub_label)
+
+	var pbtn_row := HBoxContainer.new()
+	pbtn_row.add_theme_constant_override("separation", 8)
+	pbtn_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	pvbox.add_child(pbtn_row)
+
+	var btn_resume := _make_action_btn("继续 [Space]", "res://assets/icons/ico_play.png", false, func():
+		sim.set_speed(1.0)
+		sfx.play("toggle")
+		_refresh_hud()
+		_publish_web_state()
+	, 118)
+	var btn_fast := _make_action_btn("2x 加速", "res://assets/icons/ico_fast.png", false, func():
+		sim.set_speed(2.0)
+		sfx.play("toggle")
+		_refresh_hud()
+		_publish_web_state()
+	, 88)
+	var btn_p_reset := _make_action_btn("重置", "res://assets/icons/ico_return.png", false, func():
+		sim.reset()
+		sfx.play("click")
+		_refresh_hud()
+		_publish_web_state()
+	, 66)
+	for pb in [btn_resume, btn_fast, btn_p_reset]:
+		pbtn_row.add_child(pb)
+
+	# --- 5. OUTCOME MODAL OVERLAY ---
 	_outcome_overlay = ColorRect.new()
 	_outcome_overlay.set_anchors_preset(Control.PRESET_FULL_RECT)
-	_outcome_overlay.color = Color(0.02, 0.05, 0.09, 0.74)
+	_outcome_overlay.color = Color(0.02, 0.05, 0.09, 0.76)
 	_outcome_overlay.visible = false
 	_ui_root.add_child(_outcome_overlay)
 
@@ -453,10 +792,11 @@ func _build_hud() -> void:
 		sim.reset()
 		sfx.play("click")
 		_refresh_hud()
+		_publish_web_state()
 	)
 	mvbox.add_child(restart_btn)
 
-	# --- TOAST BANNER ---
+	# --- 6. TOAST BANNER ---
 	_toast_panel = PanelContainer.new()
 	_toast_panel.anchor_left = 0.5
 	_toast_panel.anchor_right = 0.5
@@ -465,6 +805,7 @@ func _build_hud() -> void:
 	_toast_panel.offset_right = 220
 	_toast_panel.offset_top = 66
 	_toast_panel.offset_bottom = 100
+	_toast_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_toast_panel.visible = false
 	_ui_root.add_child(_toast_panel)
 
@@ -474,24 +815,24 @@ func _build_hud() -> void:
 	_toast_label.add_theme_color_override("font_color", Color(0.98, 0.99, 1.0))
 	_toast_panel.add_child(_toast_label)
 
-	# --- BOTTOM BUILD DOCK ---
-	var bot_panel := PanelContainer.new()
-	bot_panel.anchor_left = 0.0
-	bot_panel.anchor_right = 1.0
-	bot_panel.anchor_top = 1.0
-	bot_panel.anchor_bottom = 1.0
-	bot_panel.offset_left = 10
-	bot_panel.offset_right = -10
-	bot_panel.offset_top = -84
-	bot_panel.offset_bottom = -8
-	bot_panel.add_theme_stylebox_override("panel", _make_panel_style(Color(0.06, 0.11, 0.18, 0.94), Color(0.30, 0.56, 0.76, 0.8)))
-	_ui_root.add_child(bot_panel)
+	# --- 7. BOTTOM BUILD & SPEED DOCK ---
+	_bot_panel = PanelContainer.new()
+	_bot_panel.anchor_left = 0.0
+	_bot_panel.anchor_right = 1.0
+	_bot_panel.anchor_top = 1.0
+	_bot_panel.anchor_bottom = 1.0
+	_bot_panel.offset_left = 10
+	_bot_panel.offset_right = -10
+	_bot_panel.offset_top = -84
+	_bot_panel.offset_bottom = -8
+	_bot_panel.add_theme_stylebox_override("panel", _make_panel_style(Color(0.06, 0.11, 0.18, 0.94), Color(0.30, 0.56, 0.76, 0.82), 8, 8, 6))
+	_ui_root.add_child(_bot_panel)
 
 	var bot_hbox := HBoxContainer.new()
-	bot_hbox.add_theme_constant_override("separation", 8)
-	bot_panel.add_child(bot_hbox)
+	bot_hbox.add_theme_constant_override("separation", 6)
+	_bot_panel.add_child(bot_hbox)
 
-	var inspect_btn := _make_tool_btn("inspect", "检视 [Esc]", "res://assets/icons/ico_info.png", "点击查看格子或收获成熟作物")
+	var inspect_btn := _make_tool_btn("inspect", "检视\n[Esc]", "res://assets/icons/ico_info.png", 82)
 	bot_hbox.add_child(inspect_btn)
 
 	for mid in config_loader.buildable_ids:
@@ -499,22 +840,19 @@ func _build_hud() -> void:
 		var hk := String(mod.get("hotkey", ""))
 		var cost := int(mod.get("cost", 0))
 		var p_use := int(round(float(mod.get("power_use", 0.0))))
-		var label_txt := "%s [%s]\n%d材 · %dW" % [String(mod.get("name", mid)), hk, cost, p_use]
+		var label_txt := "%s[%s]\n%d材·%dW" % [String(mod.get("name", mid)), hk, cost, p_use]
 		if float(mod.get("battery_cap", 0.0)) > 0.0:
-			label_txt = "%s [%s]\n%d材 · +%dWh" % [String(mod.get("name", mid)), hk, cost, int(mod.get("battery_cap", 0))]
-		var tip := "%s\n%s" % [String(mod.get("name", mid)), String(mod.get("desc", ""))]
-		var btn := _make_tool_btn(mid, label_txt, String(mod.get("sprite", "")), tip)
+			label_txt = "%s[%s]\n%d材·+%dWh" % [String(mod.get("name", mid)), hk, cost, int(mod.get("battery_cap", 0))]
+		var btn := _make_tool_btn(mid, label_txt, String(mod.get("sprite", "")), 98)
 		bot_hbox.add_child(btn)
 
-	var demo_btn := _make_tool_btn("demolish", "拆除 [X]\n返还75%", "res://assets/icons/ico_trash.png", "拆除自建模块并返还 75% 建材")
+	var demo_btn := _make_tool_btn("demolish", "拆除[X]\n返还75%", "res://assets/icons/ico_trash.png", 84)
 	bot_hbox.add_child(demo_btn)
 
-	var vsep := VSeparator.new()
-	bot_hbox.add_child(vsep)
+	bot_hbox.add_child(VSeparator.new())
 
 	_btn_crop = Button.new()
-	_btn_crop.custom_minimum_size = Vector2(128, 56)
-	_btn_crop.tooltip_text = "切换新建种植架与重播的默认作物品种（快捷键 C）"
+	_btn_crop.custom_minimum_size = Vector2(106, 56)
 	_style_button(_btn_crop, Color(0.42, 0.94, 0.58, 0.9))
 	_btn_crop.pressed.connect(func():
 		var cid := sim.cycle_selected_crop()
@@ -522,13 +860,191 @@ func _build_hud() -> void:
 		_show_toast("默认作物切换为：%s" % cname, false)
 		sfx.play("click")
 		_refresh_hud()
+		_publish_web_state()
 	)
+	_bind_dock_hover(_btn_crop, "crop_selector")
 	bot_hbox.add_child(_btn_crop)
+
+	var bot_spacer := Control.new()
+	bot_spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	bot_hbox.add_child(bot_spacer)
+
+	bot_hbox.add_child(VSeparator.new())
+
+	# Speed control group inside bottom dock
+	var spd_vbox := VBoxContainer.new()
+	spd_vbox.add_theme_constant_override("separation", 3)
+	spd_vbox.alignment = BoxContainer.ALIGNMENT_CENTER
+	var spd_lbl := Label.new()
+	spd_lbl.text = "时间倍速 [Space]"
+	spd_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	spd_lbl.add_theme_font_size_override("font_size", 11)
+	spd_lbl.add_theme_color_override("font_color", Color(0.72, 0.86, 0.98))
+	spd_vbox.add_child(spd_lbl)
+
+	var spd_row := HBoxContainer.new()
+	spd_row.add_theme_constant_override("separation", 4)
+	_btn_pause = _make_action_btn("停", "res://assets/icons/ico_pause.png", true, func():
+		sim.set_speed(0.0)
+		sfx.play("toggle")
+		_refresh_hud()
+		_publish_web_state()
+	, 54)
+	_btn_1x = _make_action_btn("1x", "res://assets/icons/ico_play.png", true, func():
+		sim.set_speed(1.0)
+		sfx.play("toggle")
+		_refresh_hud()
+		_publish_web_state()
+	, 54)
+	_btn_2x = _make_action_btn("2x", "res://assets/icons/ico_fast.png", true, func():
+		sim.set_speed(2.0)
+		sfx.play("toggle")
+		_refresh_hud()
+		_publish_web_state()
+	, 54)
+	for sb_btn in [_btn_pause, _btn_1x, _btn_2x]:
+		sb_btn.custom_minimum_size = Vector2(54, 34)
+		spd_row.add_child(sb_btn)
+	spd_vbox.add_child(spd_row)
+	bot_hbox.add_child(spd_vbox)
+
+	# --- 8. FLOATING HOVER COST / BLOCK REASON TOOLTIP CARD ---
+	_hover_card = PanelContainer.new()
+	_hover_card.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_hover_card.z_index = 40
+	_hover_card.custom_minimum_size = Vector2(236, 0)
+	_hover_card.add_theme_stylebox_override("panel", _make_panel_style(Color(0.05, 0.10, 0.17, 0.96), Color(0.45, 0.82, 0.98, 0.90), 8, 10, 7))
+	_hover_card.visible = false
+	_ui_root.add_child(_hover_card)
+
+	var hvbox := VBoxContainer.new()
+	hvbox.add_theme_constant_override("separation", 3)
+	hvbox.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_hover_card.add_child(hvbox)
+
+	_hover_card_title = Label.new()
+	_hover_card_title.add_theme_font_size_override("font_size", 13)
+	_hover_card_title.add_theme_color_override("font_color", Color(0.72, 0.92, 1.0))
+	hvbox.add_child(_hover_card_title)
+
+	_hover_card_body = Label.new()
+	_hover_card_body.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_hover_card_body.custom_minimum_size = Vector2(216, 0)
+	_hover_card_body.add_theme_font_size_override("font_size", 11)
+	_hover_card_body.add_theme_color_override("font_color", Color(0.86, 0.93, 0.98))
+	hvbox.add_child(_hover_card_body)
+
+	_hover_card_status = Label.new()
+	_hover_card_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_hover_card_status.custom_minimum_size = Vector2(216, 0)
+	_hover_card_status.add_theme_font_size_override("font_size", 12)
+	hvbox.add_child(_hover_card_status)
+
+
+func _build_crew_card(crew_idx: int, cdef: Dictionary) -> Dictionary:
+	var btn := Button.new()
+	btn.focus_mode = Control.FOCUS_NONE
+	btn.custom_minimum_size = Vector2(224, 62)
+	btn.add_theme_stylebox_override("normal", _make_panel_style(Color(0.08, 0.14, 0.22, 0.85), Color(0.24, 0.42, 0.58, 0.55), 6, 6, 4))
+	btn.add_theme_stylebox_override("hover", _make_panel_style(Color(0.12, 0.20, 0.30, 0.95), Color(0.46, 0.82, 0.98, 0.88), 6, 6, 4))
+	btn.add_theme_stylebox_override("pressed", _make_panel_style(Color(0.14, 0.26, 0.38, 0.95), Color(0.98, 0.86, 0.36, 0.95), 6, 6, 4))
+	btn.pressed.connect(func(): _focus_crew(crew_idx))
+
+	var outer := VBoxContainer.new()
+	outer.set_anchors_preset(Control.PRESET_FULL_RECT)
+	outer.offset_left = 6
+	outer.offset_right = -6
+	outer.offset_top = 4
+	outer.offset_bottom = -4
+	outer.add_theme_constant_override("separation", 3)
+	outer.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	btn.add_child(outer)
+
+	var top_row := HBoxContainer.new()
+	top_row.add_theme_constant_override("separation", 5)
+	top_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	outer.add_child(top_row)
+
+	var sprite_path := String(cdef.get("sprite", ""))
+	var avatar := _make_icon_rect(sprite_path, 20, Color.WHITE)
+	top_row.add_child(avatar)
+
+	var name_lbl := Label.new()
+	name_lbl.text = "%s · %s" % [String(cdef.get("name", "队员")), String(cdef.get("role", "值守"))]
+	name_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	name_lbl.add_theme_font_size_override("font_size", 12)
+	name_lbl.add_theme_color_override("font_color", Color(0.92, 0.96, 1.0))
+	top_row.add_child(name_lbl)
+
+	var duty_lbl := Label.new()
+	duty_lbl.text = "[巡检]"
+	duty_lbl.add_theme_font_size_override("font_size", 11)
+	duty_lbl.add_theme_color_override("font_color", Color(0.58, 0.90, 1.0))
+	top_row.add_child(duty_lbl)
+
+	var bars_row := HBoxContainer.new()
+	bars_row.add_theme_constant_override("separation", 6)
+	bars_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	outer.add_child(bars_row)
+
+	var h_pack := _make_mini_stat_bar("饱", Color(0.42, 0.90, 0.56))
+	var w_pack := _make_mini_stat_bar("温", Color(1.0, 0.72, 0.36))
+	var m_pack := _make_mini_stat_bar("士", Color(0.68, 0.78, 1.0))
+	bars_row.add_child(h_pack["box"])
+	bars_row.add_child(w_pack["box"])
+	bars_row.add_child(m_pack["box"])
+
+	return {
+		"panel": btn,
+		"name_lbl": name_lbl,
+		"duty_lbl": duty_lbl,
+		"hunger": h_pack,
+		"warmth": w_pack,
+		"morale": m_pack,
+	}
+
+
+func _make_mini_stat_bar(prefix: String, fill_col: Color) -> Dictionary:
+	var vbox := VBoxContainer.new()
+	vbox.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	vbox.add_theme_constant_override("separation", 1)
+	vbox.mouse_filter = Control.MOUSE_FILTER_IGNORE
+
+	var lbl := Label.new()
+	lbl.text = "%s 85" % prefix
+	lbl.add_theme_font_size_override("font_size", 10)
+	lbl.add_theme_color_override("font_color", Color(0.84, 0.91, 0.98))
+	vbox.add_child(lbl)
+
+	var bar := ProgressBar.new()
+	bar.min_value = 0.0
+	bar.max_value = 100.0
+	bar.value = 85.0
+	bar.show_percentage = false
+	bar.custom_minimum_size = Vector2(58, 5)
+	bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	bar.add_theme_stylebox_override("background", _make_bar_style(Color(0.10, 0.15, 0.22, 0.95), 2))
+	bar.add_theme_stylebox_override("fill", _make_bar_style(fill_col, 2))
+	vbox.add_child(bar)
+
+	return {"box": vbox, "label": lbl, "bar": bar, "prefix": prefix, "base_col": fill_col}
+
+
+func _make_icon_rect(path: String, size_px: int, tint: Color = Color.WHITE) -> TextureRect:
+	var tr := TextureRect.new()
+	tr.custom_minimum_size = Vector2(size_px, size_px)
+	tr.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	tr.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	tr.modulate = tint
+	tr.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	if not path.is_empty() and ResourceLoader.exists(path):
+		tr.texture = load(path)
+	return tr
 
 
 func _make_stat_label(col: Color) -> Label:
 	var lbl := Label.new()
-	lbl.add_theme_font_size_override("font_size", 13)
+	lbl.add_theme_font_size_override("font_size", 12)
 	lbl.add_theme_color_override("font_color", col)
 	return lbl
 
@@ -546,22 +1062,305 @@ func _make_action_btn(text: String, icon_path: String, toggle: bool, cb: Callabl
 	return btn
 
 
-func _make_tool_btn(tool_id: String, text: String, icon_path: String, tip: String) -> Button:
+func _make_tool_btn(tool_id: String, text: String, icon_path: String, min_w: int = 96) -> Button:
 	var btn := Button.new()
 	btn.text = text
 	btn.toggle_mode = true
-	btn.tooltip_text = tip
-	btn.custom_minimum_size = Vector2(106, 56)
+	btn.custom_minimum_size = Vector2(min_w, 56)
 	if not icon_path.is_empty() and ResourceLoader.exists(icon_path):
 		btn.icon = load(icon_path)
 		btn.expand_icon = true
-	_style_button(btn)
+	_style_button(btn, Color(0.36, 0.78, 0.98, 0.85), 6, 4)
 	btn.pressed.connect(func():
 		_select_tool(tool_id)
-		sfx.play("click")
+		sfx.play("select")
+		_publish_web_state()
 	)
+	_bind_dock_hover(btn, tool_id)
 	_tool_buttons[tool_id] = btn
 	return btn
+
+
+func _bind_dock_hover(ctrl: Control, dock_id: String) -> void:
+	ctrl.mouse_entered.connect(func():
+		_hovered_dock_id = dock_id
+		_hovered_dock_control = ctrl
+		_refresh_hover_card()
+	)
+	ctrl.mouse_exited.connect(func():
+		if _hovered_dock_id == dock_id:
+			_hovered_dock_id = ""
+			_hovered_dock_control = null
+			_refresh_hover_card()
+	)
+
+
+func _refresh_legend() -> void:
+	if _legend_panel == null or _legend_stops_box == null:
+		return
+	var mode := view.overlay_mode
+	if mode == GreenhouseView.OVERLAY_NONE:
+		_legend_panel.visible = false
+		return
+	_legend_panel.visible = true
+	for child in _legend_stops_box.get_children():
+		_legend_stops_box.remove_child(child)
+		child.free()
+
+	var stops: Array[Dictionary] = []
+	if mode == GreenhouseView.OVERLAY_THERMAL:
+		_legend_title.text = "热力层："
+		stops = [
+			{"label": "≤0℃ 极寒", "col": Color(0.22, 0.56, 0.96)},
+			{"label": "10℃ 偏冷", "col": Color(0.20, 0.82, 0.72)},
+			{"label": "18℃ 适宜", "col": Color(0.32, 0.88, 0.42)},
+			{"label": "≥26℃ 高温", "col": Color(0.98, 0.52, 0.22)},
+		]
+	elif mode == GreenhouseView.OVERLAY_LIGHT:
+		_legend_title.text = "光照层："
+		stops = [
+			{"label": "0% 暗区", "col": Color(0.14, 0.20, 0.46)},
+			{"label": "25% 弱光", "col": Color(0.22, 0.48, 0.62)},
+			{"label": "60% 良好", "col": Color(0.80, 0.82, 0.28)},
+			{"label": "100% 强光", "col": Color(1.0, 0.92, 0.38)},
+		]
+	elif mode == GreenhouseView.OVERLAY_HUMIDITY:
+		_legend_title.text = "湿度层："
+		stops = [
+			{"label": "20% 干燥", "col": Color(0.86, 0.58, 0.24)},
+			{"label": "45% 适宜", "col": Color(0.32, 0.78, 0.68)},
+			{"label": "68% 湿润", "col": Color(0.22, 0.70, 0.94)},
+			{"label": "90% 过湿", "col": Color(0.18, 0.32, 0.86)},
+		]
+	else:
+		_legend_title.text = "CO2层："
+		stops = [
+			{"label": "220 贫碳", "col": Color(0.36, 0.32, 0.56)},
+			{"label": "450 正常", "col": Color(0.24, 0.68, 0.58)},
+			{"label": "850 富碳", "col": Color(0.56, 0.90, 0.32)},
+			{"label": "1300 闷浊", "col": Color(0.96, 0.46, 0.24)},
+		]
+
+	for st in stops:
+		var item := HBoxContainer.new()
+		item.add_theme_constant_override("separation", 4)
+		var sw := ColorRect.new()
+		sw.custom_minimum_size = Vector2(12, 12)
+		sw.color = st["col"]
+		item.add_child(sw)
+		var lbl := Label.new()
+		lbl.text = String(st["label"])
+		lbl.add_theme_font_size_override("font_size", 11)
+		lbl.add_theme_color_override("font_color", Color(0.88, 0.94, 1.0))
+		item.add_child(lbl)
+		_legend_stops_box.add_child(item)
+
+
+func _is_pointer_over_hud(pos: Vector2) -> bool:
+	if _top_panel != null and _top_panel.get_global_rect().has_point(pos):
+		return true
+	if _bot_panel != null and _bot_panel.get_global_rect().has_point(pos):
+		return true
+	if _right_vbox != null and _right_vbox.get_global_rect().has_point(pos):
+		return true
+	if _legend_panel != null and _legend_panel.visible and _legend_panel.get_global_rect().has_point(pos):
+		return true
+	return false
+
+
+func compute_hover_info(cell: Vector2i, tool_id: String) -> Dictionary:
+	if sim == null or not sim.grid.in_bounds(cell.x, cell.y):
+		return {"visible": false, "blocked": false, "reason": "", "title": "", "body": "", "status": "", "status_col": Color.WHITE}
+
+	var info := sim.grid.get_cell_summary(cell.x, cell.y)
+	if tool_id == "demolish":
+		var chk := sim.grid.can_demolish(cell.x, cell.y)
+		var ok := bool(chk.get("ok", false))
+		var reason := String(chk.get("reason", ""))
+		var title := "拆除模式 · (%d, %d) %s" % [cell.x, cell.y, String(info["module_name"])]
+		var body := "地块：%s ｜ 温度 %.1f℃" % [String(info["terrain_name"]), float(info["temperature"])]
+		if ok:
+			var refund := int(chk.get("refund", 0))
+			return {
+				"visible": true, "blocked": false, "reason": "",
+				"title": title, "body": body,
+				"status": "可拆除：左键拆除并返还 +%d 建材" % refund,
+				"status_col": Color(1.0, 0.78, 0.34),
+			}
+		return {
+			"visible": true, "blocked": true, "reason": reason,
+			"title": title, "body": body,
+			"status": "受阻：%s" % reason,
+			"status_col": Color(1.0, 0.44, 0.40),
+		}
+
+	if tool_id != "inspect":
+		var mod := config_loader.get_module(tool_id)
+		var chk := sim.grid.can_build(cell.x, cell.y, tool_id, sim.materials)
+		var ok := bool(chk.get("ok", false))
+		var reason := String(chk.get("reason", ""))
+		var cost := int(mod.get("cost", 0))
+		var p_use := int(round(float(mod.get("power_use", 0.0))))
+		var bat := int(round(float(mod.get("battery_cap", 0.0))))
+		var p_txt := "+%dWh 储能" % bat if bat > 0 else "耗电 %dW" % p_use
+		var title := "建造 %s · (%d, %d)" % [String(mod.get("name", tool_id)), cell.x, cell.y]
+		var body := "成本：%d 建材（现有 %d）｜ %s\n格温：%.1f℃ ｜ 光照 %d%%" % [
+			cost, sim.materials, p_txt, float(info["temperature"]), int(round(float(info["light"])))
+		]
+		if ok:
+			return {
+				"visible": true, "blocked": false, "reason": "",
+				"title": title, "body": body,
+				"status": "可建造：左键放置（消耗 %d 建材）" % cost,
+				"status_col": Color(0.46, 0.96, 0.62),
+			}
+		return {
+			"visible": true, "blocked": true, "reason": reason,
+			"title": title, "body": body,
+			"status": "受阻：%s" % reason,
+			"status_col": Color(1.0, 0.44, 0.40),
+		}
+
+	# Inspect mode: show compact hover card over modules or mature crops
+	var mid := String(info.get("module_id", ""))
+	if mid.is_empty():
+		return {"visible": false, "blocked": false, "reason": "", "title": "", "body": "", "status": "", "status_col": Color.WHITE}
+	var ititle := "%s · (%d, %d)" % [String(info["module_name"]), cell.x, cell.y]
+	var ibody := "温 %.1f℃ ｜ 光 %d%% ｜ 湿 %d%% ｜ CO2 %d" % [
+		float(info["temperature"]), int(round(float(info["light"]))), int(round(float(info["humidity"]))), int(round(float(info["co2"])))
+	]
+	var istatus := String(info.get("module_desc", ""))
+	var scol := Color(0.76, 0.90, 1.0)
+	if not String(info["crop_id"]).is_empty():
+		var pct := int(round(float(info["crop_progress"]) * 100.0))
+		if bool(info["crop_mature"]):
+			istatus = "作物 %s 已成熟，左键点击收获！" % String(info["crop_name"])
+			scol = Color(1.0, 0.88, 0.34)
+		elif bool(info["crop_frozen"]):
+			istatus = "作物 %s 低温休眠（需增温）" % String(info["crop_name"])
+			scol = Color(0.54, 0.84, 1.0)
+		else:
+			istatus = "作物 %s 生长中 %d%%" % [String(info["crop_name"]), pct]
+			scol = Color(0.50, 0.94, 0.64)
+	return {"visible": true, "blocked": false, "reason": "", "title": ititle, "body": ibody, "status": istatus, "status_col": scol}
+
+
+func _refresh_hover_card() -> void:
+	if _hover_card == null or sim == null:
+		return
+
+	# Priority 1: hovering a bottom dock button
+	if not _hovered_dock_id.is_empty() and _hovered_dock_control != null:
+		var title := ""
+		var body := ""
+		var status := ""
+		var scol := Color(0.76, 0.92, 1.0)
+		var border := Color(0.45, 0.82, 0.98, 0.92)
+		if _hovered_dock_id == "inspect":
+			title = "检视模式 [Esc]"
+			body = "查看任意温室格的温度、光照、湿度与模块属性。"
+			status = "左键点击成熟作物可直接收获"
+		elif _hovered_dock_id == "demolish":
+			title = "拆除模式 [X]"
+			body = "拆除已建造的温室模块以腾出空间或缓解电力过载。"
+			status = "返还 75% 建材 · 站内固定设施不可拆"
+			scol = Color(1.0, 0.78, 0.36)
+		elif _hovered_dock_id == "crop_selector":
+			var crop := config_loader.get_crop(sim.selected_crop_id)
+			title = "默认作物：%s [C 切换 · 共%d种]" % [String(crop.get("name", sim.selected_crop_id)), config_loader.crop_order.size()]
+			body = "温 %.0f~%.0f℃（底%.0f℃）｜ 光≥%.0f%% ｜ 湿 %.0f~%.0f%%\nCO2 ≥%.0f ｜ 周期 %.1f天 ｜ 产 %d粮+%d材" % [
+				float(crop.get("ideal_min", 12.0)),
+				float(crop.get("ideal_max", 24.0)),
+				float(crop.get("min_temp", 4.0)),
+				float(crop.get("min_light", 25.0)),
+				float(crop.get("ideal_hum_min", 40.0)),
+				float(crop.get("ideal_hum_max", 72.0)),
+				float(crop.get("ideal_co2", 500.0)),
+				float(crop.get("growth_days", 1.5)),
+				int(crop.get("yield_food", 6)),
+				int(crop.get("yield_materials", 4)),
+			]
+			status = String(crop.get("desc", ""))
+			scol = Color(0.55, 0.96, 0.66)
+		else:
+			var mod := config_loader.get_module(_hovered_dock_id)
+			if not mod.is_empty():
+				var cost := int(mod.get("cost", 0))
+				var p_use := int(round(float(mod.get("power_use", 0.0))))
+				var h_out := float(mod.get("heat_output", 0.0))
+				var h_rad := int(mod.get("heat_radius", 0))
+				var l_out := float(mod.get("light_output", 0.0))
+				var l_rad := int(mod.get("light_radius", 0))
+				var bat := int(round(float(mod.get("battery_cap", 0.0))))
+				var hum := int(round(float(mod.get("humidity_delta", 0.0))))
+				var spec_parts: Array[String] = []
+				if p_use > 0:
+					spec_parts.append("耗电 %dW" % p_use)
+				if bat > 0:
+					spec_parts.append("储能 +%dWh" % bat)
+				if h_out > 0.0:
+					spec_parts.append("产热 +%.1f（半径%d）" % [h_out, h_rad])
+				if l_out > 0.0:
+					spec_parts.append("光照 +%.0f%%（半径%d）" % [l_out, l_rad])
+				if hum != 0:
+					spec_parts.append("湿度 %+d%%" % hum)
+				title = "%s [%s] · 成本 %d 建材" % [String(mod.get("name", _hovered_dock_id)), String(mod.get("hotkey", "")), cost]
+				body = "%s\n%s" % [" ｜ ".join(spec_parts), String(mod.get("desc", ""))]
+				if sim.materials >= cost:
+					status = "建材充足（当前 %d，建后余 %d）" % [sim.materials, sim.materials - cost]
+					scol = Color(0.46, 0.96, 0.62)
+				else:
+					status = "建材不足：还差 %d 建材（需要 %d）" % [cost - sim.materials, cost]
+					scol = Color(1.0, 0.44, 0.40)
+					border = Color(0.96, 0.38, 0.36, 0.92)
+
+		_apply_hover_card(title, body, status, scol, border)
+		var grect := _hovered_dock_control.get_global_rect()
+		var vp := get_viewport_rect().size
+		_hover_card.reset_size()
+		var csize := _hover_card.get_combined_minimum_size()
+		var px := clampf(grect.position.x, 12.0, vp.x - csize.x - 12.0)
+		var py := maxf(64.0, grect.position.y - csize.y - 12.0)
+		_hover_card.position = Vector2(px, py)
+		_hover_card.visible = true
+		_last_hover_info = {"visible": true, "blocked": sim.materials < int(config_loader.get_module(_hovered_dock_id).get("cost", 0)), "reason": status}
+		return
+
+	# Priority 2: hovering a grid cell in the play area
+	if _is_pointer_over_hud(_mouse_screen_pos) or not sim.grid.in_bounds(view.hover_cell.x, view.hover_cell.y):
+		_hover_card.visible = false
+		_last_hover_info = {"visible": false, "blocked": false, "reason": ""}
+		return
+
+	var hinfo := compute_hover_info(view.hover_cell, view.active_tool)
+	_last_hover_info = hinfo
+	if not bool(hinfo.get("visible", false)):
+		_hover_card.visible = false
+		return
+
+	var border_c := Color(0.98, 0.38, 0.36, 0.92) if bool(hinfo["blocked"]) else Color(0.42, 0.84, 0.98, 0.90)
+	_apply_hover_card(String(hinfo["title"]), String(hinfo["body"]), String(hinfo["status"]), hinfo["status_col"], border_c)
+	var vp2 := get_viewport_rect().size
+	_hover_card.reset_size()
+	var sz := _hover_card.get_combined_minimum_size()
+	var tx := _mouse_screen_pos.x + 18.0
+	var ty := _mouse_screen_pos.y + 18.0
+	if tx + sz.x > vp2.x - 266.0:
+		tx = _mouse_screen_pos.x - sz.x - 16.0
+	if ty + sz.y > vp2.y - 96.0:
+		ty = _mouse_screen_pos.y - sz.y - 14.0
+	_hover_card.position = Vector2(clampf(tx, 10.0, vp2.x - sz.x - 10.0), clampf(ty, 64.0, vp2.y - sz.y - 92.0))
+	_hover_card.visible = true
+
+
+func _apply_hover_card(title: String, body: String, status: String, status_col: Color, border_col: Color) -> void:
+	_hover_card.add_theme_stylebox_override("panel", _make_panel_style(Color(0.05, 0.10, 0.17, 0.96), border_col, 8, 10, 7))
+	_hover_card_title.text = title
+	_hover_card_body.text = body
+	_hover_card_body.visible = not body.is_empty()
+	_hover_card_status.text = status
+	_hover_card_status.visible = not status.is_empty()
+	_hover_card_status.add_theme_color_override("font_color", status_col)
 
 
 func _refresh_hud() -> void:
@@ -571,42 +1370,102 @@ func _refresh_hud() -> void:
 	var slot_name := String(slot.get("name", "清晨"))
 	var outdoor := sim.get_outdoor_temp()
 	_top_day_label.text = "第%d/%d天·%s %d℃" % [sim.day, sim.target_days, slot_name, int(round(outdoor))]
+	_slot_progress_bar.value = sim.get_slot_progress() * 100.0
 
 	var net_str := "+%.0f" % sim.net_power if sim.net_power >= 0.0 else "%.0f" % sim.net_power
 	var bat_pct := int(round((sim.battery_charge / maxf(sim.battery_capacity, 1.0)) * 100.0))
 	var brown_tag := " 过载!" if sim.is_brownout else ""
-	_top_power_label.text = "电 %.0f/%.0fW(%s) 蓄%d%%%s" % [sim.power_use, sim.power_gen, net_str, bat_pct, brown_tag]
+	_top_power_label.text = "%.0f/%.0fW(%s) 蓄%d%%%s" % [sim.power_use, sim.power_gen, net_str, bat_pct, brown_tag]
 	_top_power_label.add_theme_color_override("font_color", Color(1.0, 0.42, 0.36) if sim.is_brownout else Color(0.52, 0.92, 1.0))
 
 	_top_temp_label.text = "均温 %.1f℃" % sim.avg_indoor_temp
+	if sim.avg_indoor_temp < 8.0:
+		_top_temp_label.add_theme_color_override("font_color", Color(0.46, 0.84, 1.0))
+	elif sim.avg_indoor_temp > 26.0:
+		_top_temp_label.add_theme_color_override("font_color", Color(1.0, 0.56, 0.34))
+	else:
+		_top_temp_label.add_theme_color_override("font_color", Color(1.0, 0.78, 0.44))
+
 	_top_res_label.text = "建材%d · 口粮%d · 作物%d(熟%d)" % [sim.materials, sim.food, sim.active_planters, sim.mature_planters]
 	_top_comm_label.text = "通讯%.0f%% · 员%d/4" % [sim.comm_repair_pct, sim.alive_crew_count]
+	_comm_progress_bar.value = sim.comm_repair_pct
 
-	for i in range(mini(_crew_rows.size(), sim.crew_agents.size())):
-		var ag: Dictionary = sim.crew_agents[i]
-		var rl := _crew_rows[i]
-		var alive: bool = bool(ag.get("alive", true))
-		var nm := String(ag.get("name", "队员"))
-		var st := String(ag.get("state", "巡检"))
-		if not alive:
-			rl.text = "%s [倒下] 已失能" % nm
-			rl.add_theme_color_override("font_color", Color(0.95, 0.42, 0.38))
-		else:
-			var hu := int(round(float(ag.get("hunger", 0.0))))
-			var wa := int(round(float(ag.get("warmth", 0.0))))
-			var mo := int(round(float(ag.get("morale", 0.0))))
-			rl.text = "%s[%s] 饱%d 温%d 士%d" % [nm, st, hu, wa, mo]
-			var low := (hu < 35 or wa < 35 or mo < 35)
-			rl.add_theme_color_override("font_color", Color(1.0, 0.72, 0.38) if low else Color(0.88, 0.94, 1.0))
+	# Overlay & speed buttons
+	_btn_heat.button_pressed = (view.overlay_mode == GreenhouseView.OVERLAY_THERMAL)
+	_btn_light.button_pressed = (view.overlay_mode == GreenhouseView.OVERLAY_LIGHT)
+	_btn_hum.button_pressed = (view.overlay_mode == GreenhouseView.OVERLAY_HUMIDITY)
+	_btn_co2.button_pressed = (view.overlay_mode == GreenhouseView.OVERLAY_CO2)
+	_refresh_legend()
 
-	_btn_pause.button_pressed = sim.speed_scale <= 0.01
+	var is_paused := sim.speed_scale <= 0.01
+	_btn_pause.button_pressed = is_paused
 	_btn_1x.button_pressed = sim.speed_scale > 0.01 and sim.speed_scale < 1.5
 	_btn_2x.button_pressed = sim.speed_scale >= 1.5
+
+	# Pause overlay visibility & summary
+	if _pause_overlay != null:
+		var show_pause := is_paused and sim.game_outcome == "playing"
+		_pause_overlay.visible = show_pause
+		if show_pause and _pause_sub_label != null:
+			_pause_sub_label.text = "第 %d/%d 天 · %s（室外 %d℃）｜ 通讯 %.0f%%\n暂停期间仍可检视温室格、切层或规划建造" % [
+				sim.day, sim.target_days, slot_name, int(round(outdoor)), sim.comm_repair_pct
+			]
+
+	# Collapsible Crew Panel
+	_crew_title_label.text = "队员详情 (%d/4)" % sim.alive_crew_count
+	_crew_list_box.visible = not _crew_collapsed
+	_crew_collapsed_summary.visible = _crew_collapsed
+	_crew_toggle_btn.text = "展开" if _crew_collapsed else "收起"
+	var toggle_ic := "res://assets/icons/ico_arrow_down.png" if _crew_collapsed else "res://assets/icons/ico_arrow_up.png"
+	if ResourceLoader.exists(toggle_ic):
+		_crew_toggle_btn.icon = load(toggle_ic)
+
+	var sum_h := 0.0
+	var sum_w := 0.0
+	var sum_m := 0.0
+	var warn_cnt := 0
+	for i in range(mini(_crew_cards.size(), sim.crew_agents.size())):
+		var ag: Dictionary = sim.crew_agents[i]
+		var card: Dictionary = _crew_cards[i]
+		var alive: bool = bool(ag.get("alive", true))
+		var nm := String(ag.get("name", "队员"))
+		var role := String(ag.get("role", "值守"))
+		var st := String(ag.get("state", "巡检"))
+		var hu := float(ag.get("hunger", 0.0))
+		var wa := float(ag.get("warmth", 0.0))
+		var mo := float(ag.get("morale", 0.0))
+		if alive:
+			sum_h += hu
+			sum_w += wa
+			sum_m += mo
+			if hu < 35.0 or wa < 35.0 or mo < 35.0:
+				warn_cnt += 1
+		else:
+			warn_cnt += 1
+
+		var name_lbl: Label = card["name_lbl"]
+		var duty_lbl: Label = card["duty_lbl"]
+		name_lbl.text = "%s · %s" % [nm, role]
+		duty_lbl.text = "[已倒下]" if not alive else "[%s]" % st
+		duty_lbl.add_theme_color_override("font_color", Color(1.0, 0.42, 0.38) if not alive else Color(0.58, 0.90, 1.0))
+
+		_update_mini_bar(card["hunger"], hu, alive)
+		_update_mini_bar(card["warmth"], wa, alive)
+		_update_mini_bar(card["morale"], mo, alive)
+
+	if sim.alive_crew_count > 0:
+		var div := float(sim.alive_crew_count)
+		var warn_str := " ｜ 告警 %d 人" % warn_cnt if warn_cnt > 0 else " ｜ 状态稳定"
+		_crew_collapsed_summary.text = "均饱 %.0f · 均温 %.0f · 均士 %.0f%s" % [sum_h / div, sum_w / div, sum_m / div, warn_str]
+		_crew_collapsed_summary.add_theme_color_override("font_color", Color(1.0, 0.72, 0.38) if warn_cnt > 0 else Color(0.84, 0.94, 1.0))
+	else:
+		_crew_collapsed_summary.text = "全体队员已失能"
+		_crew_collapsed_summary.add_theme_color_override("font_color", Color(1.0, 0.42, 0.38))
 
 	var sel_crop := config_loader.get_crop(sim.selected_crop_id)
 	_btn_crop.text = "种子 [C]\n%s" % String(sel_crop.get("name", sim.selected_crop_id))
 
-	# Inspector content: hovered cell or selected cell
+	# Inspector Panel content
 	var cell := view.hover_cell
 	if not sim.grid.in_bounds(cell.x, cell.y):
 		cell = view.selected_cell
@@ -615,16 +1474,98 @@ func _refresh_hud() -> void:
 		_inspector_title.text = "坐标 (%d, %d) · %s" % [cell.x, cell.y, String(info["module_name"])]
 		var lines: Array[String] = [
 			"地块：%s" % String(info["terrain_name"]),
-			"温度：%.1f℃ ｜ 光照：%d%% ｜ 湿度：%d%%" % [float(info["temperature"]), int(round(float(info["light"]))), int(round(float(info["humidity"])))],
+			"温 %.1f℃ · 光 %d%% · 湿 %d%% · CO2 %d" % [
+				float(info["temperature"]),
+				int(round(float(info["light"]))),
+				int(round(float(info["humidity"]))),
+				int(round(float(info["co2"]))),
+			],
 		]
 		if not String(info["module_desc"]).is_empty():
 			lines.append(String(info["module_desc"]))
 		if not String(info["crop_id"]).is_empty():
 			var pct := int(round(float(info["crop_progress"]) * 100.0))
-			var status := "可收获（左键点击）" if bool(info["crop_mature"]) else ("低温休眠，需增温!" if bool(info["crop_frozen"]) else "生长中 %d%%" % pct)
+			var gf := sim.get_cell_growth_rate(cell.x, cell.y)
+			var rate_pct := int(round(float(gf.get("total", 0.0)) * 100.0))
+			var status := "可收获（左键点击）" if bool(info["crop_mature"]) else ("低温休眠，需增温!" if bool(info["crop_frozen"]) else "生长 %d%%（效率 %d%%）" % [pct, rate_pct])
 			lines.append("作物：%s · %s" % [String(info["crop_name"]), status])
-		lines.append("操作：WASD/右键平移 · 滚轮缩放 · 1-6 建造 · X 拆除 · H 热力图")
 		_inspector_body.text = "\n".join(lines)
+
+		if view.active_tool != "inspect":
+			var hchk := compute_hover_info(cell, view.active_tool)
+			_inspector_status_label.text = String(hchk.get("status", ""))
+			_inspector_status_label.add_theme_color_override("font_color", hchk.get("status_col", Color.WHITE))
+			_inspector_status_label.visible = not _inspector_status_label.text.is_empty()
+		else:
+			_inspector_status_label.visible = false
+
+		var sel_is_planter := sim.grid.in_bounds(view.selected_cell.x, view.selected_cell.y) and sim.grid.module_ids[sim.grid.idx(view.selected_cell.x, view.selected_cell.y)] == "planter"
+		_inspector_crop_btn.visible = sel_is_planter and view.active_tool == "inspect"
 	else:
 		_inspector_title.text = "冰原温室站概览"
-		_inspector_body.text = "点击或悬停温室格查看温度、光照与作物状态。\n1-6 选择模块建造，X 拆除，H 切换温度热力图，Space 暂停，C 切换种子，左键点击成熟作物收获。"
+		_inspector_body.text = "悬停或点击格子查看四维微气候（温/湿/CO2/光）与作物效率。\n1-6 建造 · X 拆除 · H/L/U/O 四层视图 · V 换格内作物 · Space 暂停"
+		_inspector_status_label.visible = false
+		_inspector_crop_btn.visible = false
+
+	_refresh_hover_card()
+
+
+func _update_mini_bar(pack: Dictionary, val: float, alive: bool) -> void:
+	var lbl: Label = pack["label"]
+	var bar: ProgressBar = pack["bar"]
+	var prefix: String = pack["prefix"]
+	var base_col: Color = pack["base_col"]
+	var iv := int(round(val))
+	lbl.text = "%s %d" % [prefix, iv] if alive else "%s --" % prefix
+	bar.value = val if alive else 0.0
+	var col := base_col
+	if not alive or val < 25.0:
+		col = Color(0.98, 0.36, 0.34)
+	elif val < 45.0:
+		col = Color(1.0, 0.72, 0.32)
+	bar.add_theme_stylebox_override("fill", _make_bar_style(col, 2))
+
+
+func get_hud_state() -> Dictionary:
+	var hchk := compute_hover_info(view.hover_cell, view.active_tool) if (sim != null and view != null) else {}
+	return {
+		"ready": sim != null and _ui_root != null,
+		"frame": _frame_count,
+		"day": sim.day if sim else 0,
+		"slot": String(sim.get_current_slot().get("name", "")) if sim else "",
+		"sim_seconds": snappedf(sim.total_sim_seconds, 0.01) if sim else 0.0,
+		"speed": sim.speed_scale if sim else 0.0,
+		"paused": sim.speed_scale <= 0.01 if sim else false,
+		"pause_overlay_visible": _pause_overlay.visible if _pause_overlay else false,
+		"overlay": view.overlay_mode if view else "none",
+		"legend_visible": _legend_panel.visible if _legend_panel else false,
+		"tool": view.active_tool if view else "inspect",
+		"materials": sim.materials if sim else 0,
+		"food": sim.food if sim else 0,
+		"power_use": sim.power_use if sim else 0.0,
+		"power_gen": sim.power_gen if sim else 0.0,
+		"avg_temp": snappedf(sim.avg_indoor_temp, 0.1) if sim else 0.0,
+		"avg_light": snappedf(sim.avg_indoor_light, 0.1) if sim else 0.0,
+		"avg_humidity": snappedf(sim.avg_indoor_humidity, 0.1) if sim else 0.0,
+		"avg_co2": snappedf(sim.avg_indoor_co2, 0.1) if sim else 0.0,
+		"crop_count": config_loader.crop_order.size() if config_loader else 0,
+		"selected_planter_crop": sim.grid.crop_ids[sim.grid.idx(view.selected_cell.x, view.selected_cell.y)] if (sim != null and view != null and sim.grid.in_bounds(view.selected_cell.x, view.selected_cell.y) and sim.grid.module_ids[sim.grid.idx(view.selected_cell.x, view.selected_cell.y)] == "planter") else "",
+		"comm_pct": snappedf(sim.comm_repair_pct, 0.1) if sim else 0.0,
+		"crew_alive": sim.alive_crew_count if sim else 0,
+		"crew_collapsed": _crew_collapsed,
+		"crew_list_visible": _crew_list_box.visible if _crew_list_box else false,
+		"selected_crop": sim.selected_crop_id if sim else "",
+		"muted": sfx.muted if sfx else false,
+		"sfx_loaded": sfx.get_loaded_count() if sfx else 0,
+		"hover_cell": [view.hover_cell.x, view.hover_cell.y] if view else [-1, -1],
+		"hover_blocked": bool(hchk.get("blocked", false)),
+		"hover_reason": String(hchk.get("reason", "")),
+		"hover_card_visible": _hover_card.visible if _hover_card else false,
+		"outcome": sim.game_outcome if sim else "playing",
+	}
+
+
+func _publish_web_state() -> void:
+	if OS.has_feature("web"):
+		var payload := JSON.stringify(get_hud_state())
+		JavaScriptBridge.eval("window.__tundraState = " + payload + ";", false)

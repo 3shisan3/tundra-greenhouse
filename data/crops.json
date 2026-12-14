@@ -7,9 +7,15 @@
       "ideal_min": 12.0,
       "ideal_max": 24.0,
       "min_light": 25.0,
+      "ideal_hum_min": 40.0,
+      "ideal_hum_max": 72.0,
+      "ideal_co2": 500.0,
       "growth_days": 1.4,
       "yield_food": 6,
       "yield_materials": 4,
+      "morale_bonus": 0.0,
+      "warmth_bonus": 0.0,
+      "tint": [0.88, 1.0, 0.88],
       "sprites": [
         "res://assets/sprites/env/crop_stage_0.png",
         "res://assets/sprites/env/crop_stage_1.png",
@@ -24,15 +30,21 @@
       "ideal_min": 10.0,
       "ideal_max": 21.0,
       "min_light": 20.0,
+      "ideal_hum_min": 38.0,
+      "ideal_hum_max": 70.0,
+      "ideal_co2": 480.0,
       "growth_days": 2.3,
       "yield_food": 12,
       "yield_materials": 5,
+      "morale_bonus": 0.0,
+      "warmth_bonus": 0.0,
+      "tint": [1.0, 0.94, 0.72],
       "sprites": [
         "res://assets/sprites/env/crop_stage_0.png",
         "res://assets/sprites/env/crop_stage_1.png",
-        "res://assets/sprites/env/crop_stage_2.png"
+        "res://assets/sprites/env/crop_gold_2.png"
       ],
-      "desc": "极耐低温的高产主粮，生长较慢但单次收获提供充足热量"
+      "desc": "极耐低温的高产主粮，耐弱光且单次收获提供充足热量"
     },
     {
       "id": "frost_berry",
@@ -41,15 +53,90 @@
       "ideal_min": 15.0,
       "ideal_max": 26.0,
       "min_light": 42.0,
-      "growth_days": 2.6,
+      "ideal_hum_min": 42.0,
+      "ideal_hum_max": 68.0,
+      "ideal_co2": 560.0,
+      "growth_days": 2.5,
       "yield_food": 9,
       "yield_materials": 8,
+      "morale_bonus": 5.0,
+      "warmth_bonus": 0.0,
+      "tint": [1.0, 0.92, 1.0],
       "sprites": [
         "res://assets/sprites/env/crop_stage_0.png",
         "res://assets/sprites/env/crop_berry_1.png",
         "res://assets/sprites/env/crop_berry_2.png"
       ],
-      "desc": "喜光喜暖的极地浆果，收获时额外提振士气与副产建材"
+      "desc": "喜光喜暖的极地浆果，收获时提振全员士气 +5 并附产建材"
+    },
+    {
+      "id": "polar_moss",
+      "name": "极地苔藓",
+      "min_temp": 0.0,
+      "ideal_min": 6.0,
+      "ideal_max": 18.0,
+      "min_light": 12.0,
+      "ideal_hum_min": 55.0,
+      "ideal_hum_max": 86.0,
+      "ideal_co2": 420.0,
+      "growth_days": 1.6,
+      "yield_food": 5,
+      "yield_materials": 6,
+      "morale_bonus": 0.0,
+      "warmth_bonus": 0.0,
+      "tint": [0.76, 1.0, 0.92],
+      "sprites": [
+        "res://assets/sprites/env/crop_stage_0.png",
+        "res://assets/sprites/env/crop_moss_1.png",
+        "res://assets/sprites/env/crop_moss_2.png"
+      ],
+      "desc": "极耐寒湿与弱光的苔藓作物，0℃ 以上即可在边缘角落稳定产出"
+    },
+    {
+      "id": "aurora_pepper",
+      "name": "极光辣椒",
+      "min_temp": 10.0,
+      "ideal_min": 16.0,
+      "ideal_max": 28.0,
+      "min_light": 48.0,
+      "ideal_hum_min": 28.0,
+      "ideal_hum_max": 54.0,
+      "ideal_co2": 580.0,
+      "growth_days": 2.4,
+      "yield_food": 10,
+      "yield_materials": 6,
+      "morale_bonus": 7.0,
+      "warmth_bonus": 6.0,
+      "tint": [1.0, 0.62, 0.44],
+      "sprites": [
+        "res://assets/sprites/env/crop_stage_0.png",
+        "res://assets/sprites/env/crop_spire_1.png",
+        "res://assets/sprites/env/crop_spire_2.png"
+      ],
+      "desc": "喜暖喜干强光的温热香料，收获提振士气 +7 并暖身提温"
+    },
+    {
+      "id": "glacier_wheat",
+      "name": "冰川麦穗",
+      "min_temp": 6.0,
+      "ideal_min": 13.0,
+      "ideal_max": 23.0,
+      "min_light": 38.0,
+      "ideal_hum_min": 36.0,
+      "ideal_hum_max": 64.0,
+      "ideal_co2": 620.0,
+      "growth_days": 2.8,
+      "yield_food": 15,
+      "yield_materials": 7,
+      "morale_bonus": 2.0,
+      "warmth_bonus": 0.0,
+      "tint": [1.0, 0.92, 0.56],
+      "sprites": [
+        "res://assets/sprites/env/crop_stage_0.png",
+        "res://assets/sprites/env/crop_spire_1.png",
+        "res://assets/sprites/env/crop_stage_2.png"
+      ],
+      "desc": "喜高 CO2 与均衡微气候的高产主粮，单次丰收 15 口粮与 7 建材"
     }
   ]
 }

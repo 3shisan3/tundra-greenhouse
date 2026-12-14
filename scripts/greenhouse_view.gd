@@ -1,8 +1,22 @@
 class_name GreenhouseView
 extends Node2D
 
+const OVERLAY_NONE := "none"
+const OVERLAY_THERMAL := "thermal"
+const OVERLAY_LIGHT := "light"
+const OVERLAY_HUMIDITY := "humidity"
+const OVERLAY_CO2 := "co2"
+
 var sim: GreenhouseSimulation
-var show_heatmap: bool = false
+var overlay_mode: String = OVERLAY_NONE
+var show_heatmap: bool:
+	get:
+		return overlay_mode == OVERLAY_THERMAL
+	set(v):
+		if v:
+			overlay_mode = OVERLAY_THERMAL
+		elif overlay_mode == OVERLAY_THERMAL:
+			overlay_mode = OVERLAY_NONE
 var hover_cell: Vector2i = Vector2i(-1, -1)
 var selected_cell: Vector2i = Vector2i(-1, -1)
 var active_tool: String = "inspect" # "inspect", "demolish", or module_id
@@ -27,6 +41,24 @@ func setup(simulation: GreenhouseSimulation) -> void:
 	if sim:
 		sim.harvest_happened.connect(_on_harvest_happened)
 	queue_redraw()
+
+
+func set_overlay_mode(mode: String) -> String:
+	if mode != OVERLAY_NONE and mode != OVERLAY_THERMAL and mode != OVERLAY_LIGHT and mode != OVERLAY_HUMIDITY and mode != OVERLAY_CO2:
+		overlay_mode = OVERLAY_NONE
+	else:
+		overlay_mode = mode
+	queue_redraw()
+	return overlay_mode
+
+
+func toggle_overlay_mode(mode: String) -> String:
+	if overlay_mode == mode:
+		overlay_mode = OVERLAY_NONE
+	else:
+		overlay_mode = mode
+	queue_redraw()
+	return overlay_mode
 
 
 func _load_textures() -> void:
@@ -148,8 +180,9 @@ func _update_snow(delta: float) -> void:
 		float(g.indoor_rect.size.x * g.tile_size),
 		float(g.indoor_rect.size.y * g.tile_size)
 	)
+	var step_dt := delta * (0.2 if sim.speed_scale <= 0.01 else 1.0)
 	for i in range(SNOW_COUNT):
-		var p := _snow_positions[i] + _snow_vels[i] * delta
+		var p := _snow_positions[i] + _snow_vels[i] * step_dt
 		if p.x < 0.0:
 			p.x += map_w
 		if p.y > map_h:
@@ -197,11 +230,16 @@ func _draw() -> void:
 				# Subtle glass-house structural grid line
 				draw_rect(rect, Color(0.16, 0.28, 0.40, 0.38), false, 1.0)
 
-				# Optional Thermal Heatmap Overlay
-				if show_heatmap:
-					draw_rect(rect.grow(-1.0), _temp_to_color(g.temperature[i], 0.44), true)
+				# Overlay Layer (Thermal / Light / Humidity / CO2) or default frost warning
+				if overlay_mode == OVERLAY_THERMAL:
+					draw_rect(rect.grow(-1.0), _temp_to_color(g.temperature[i], 0.46), true)
+				elif overlay_mode == OVERLAY_LIGHT:
+					draw_rect(rect.grow(-1.0), _light_to_color(g.light_level[i], 0.46), true)
+				elif overlay_mode == OVERLAY_HUMIDITY:
+					draw_rect(rect.grow(-1.0), _humidity_to_color(g.humidity[i], 0.46), true)
+				elif overlay_mode == OVERLAY_CO2:
+					draw_rect(rect.grow(-1.0), _co2_to_color(g.co2_level[i], 0.46), true)
 				else:
-					# Subtle frost tint if indoor cell falls below 4C
 					var tv := g.temperature[i]
 					if tv < 4.0:
 						var cold_a := clampf((4.0 - tv) / 22.0, 0.05, 0.34)
@@ -214,7 +252,16 @@ func _draw() -> void:
 		float(g.indoor_rect.size.x) * ts,
 		float(g.indoor_rect.size.y) * ts
 	)
-	draw_rect(dome_rect, Color(0.46, 0.82, 0.98, 0.55), false, 3.0)
+	var dome_col := Color(0.46, 0.82, 0.98, 0.55)
+	if overlay_mode == OVERLAY_THERMAL:
+		dome_col = Color(1.0, 0.64, 0.32, 0.72)
+	elif overlay_mode == OVERLAY_LIGHT:
+		dome_col = Color(1.0, 0.90, 0.42, 0.72)
+	elif overlay_mode == OVERLAY_HUMIDITY:
+		dome_col = Color(0.32, 0.84, 0.98, 0.76)
+	elif overlay_mode == OVERLAY_CO2:
+		dome_col = Color(0.54, 0.94, 0.48, 0.76)
+	draw_rect(dome_rect, dome_col, false, 3.0)
 
 	# 3. Soft warm light/heat auras beneath modules
 	for y in range(g.height):
@@ -227,10 +274,14 @@ func _draw() -> void:
 			if mid == "heater" or mid == "reactor":
 				var pulse := 0.88 + 0.12 * sin(_anim_time * 3.0 + float(i))
 				var rad := ts * (1.8 if mid == "heater" else 1.55)
-				draw_circle(center, rad, Color(1.0, 0.55, 0.18, 0.13 * sim.power_efficiency * pulse))
+				var alpha := 0.18 if overlay_mode == OVERLAY_THERMAL else 0.13
+				draw_circle(center, rad, Color(1.0, 0.55, 0.18, alpha * sim.power_efficiency * pulse))
 			elif mid == "grow_lamp":
 				var rad := ts * 1.45
-				draw_circle(center, rad, Color(1.0, 0.90, 0.42, 0.14 * sim.power_efficiency))
+				var alpha := 0.24 if overlay_mode == OVERLAY_LIGHT else 0.14
+				draw_circle(center, rad, Color(1.0, 0.90, 0.42, alpha * sim.power_efficiency))
+				if overlay_mode == OVERLAY_LIGHT:
+					draw_arc(center, ts * 2.35, 0.0, TAU, 36, Color(1.0, 0.92, 0.44, 0.45), 1.5)
 
 	# 4. Modules & Crops
 	for y in range(g.height):
@@ -268,7 +319,11 @@ func _draw() -> void:
 					var ctex: Texture2D = _textures.get(String(sprs[stage]), null)
 					if ctex != null:
 						var crect := Rect2(float(x) * ts + 14.0, float(y) * ts + 10.0, ts - 28.0, ts - 28.0)
-						draw_texture_rect(ctex, crect, false, Color.WHITE)
+						var ctint := Color.WHITE
+						var t_arr: Array = crop.get("tint", [])
+						if t_arr.size() >= 3:
+							ctint = Color(float(t_arr[0]), float(t_arr[1]), float(t_arr[2]), 1.0)
+						draw_texture_rect(ctex, crect, false, ctint)
 
 				# Progress bar along bottom of tile
 				var bar_bg := Rect2(float(x) * ts + 8.0, float(y) * ts + ts - 10.0, ts - 16.0, 5.0)
@@ -286,21 +341,26 @@ func _draw() -> void:
 					var pulse := 0.55 + 0.45 * sin(_anim_time * 5.2 + float(i))
 					draw_rect(Rect2(float(x) * ts + 2.0, float(y) * ts + 2.0, ts - 4.0, ts - 4.0), Color(1.0, 0.86, 0.25, pulse), false, 2.5)
 
-			# Heatmap numeric label inside indoor tiles when heatmap active
-			if show_heatmap and g.terrain[i] == GreenhouseGrid.TERRAIN_FLOOR:
+			# Overlay numeric badge on occupied indoor tiles
+			if overlay_mode != OVERLAY_NONE and g.terrain[i] == GreenhouseGrid.TERRAIN_FLOOR:
 				var font := ThemeDB.fallback_font
 				if font != null:
-					draw_string(font, Vector2(float(x) * ts + 6.0, float(y) * ts + 18.0), "%d°" % int(round(g.temperature[i])), HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(1, 1, 1, 0.92))
+					var val_str := _format_overlay_value(g, i, true)
+					draw_string(font, Vector2(float(x) * ts + 5.0, float(y) * ts + 17.0), val_str, HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color(0.04, 0.06, 0.10, 0.85))
+					draw_string(font, Vector2(float(x) * ts + 4.0, float(y) * ts + 16.0), val_str, HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color(1, 1, 1, 0.96))
 
-	# Show temperature numbers on empty indoor tiles too when heatmap is on
-	if show_heatmap:
+	# Show overlay numeric readouts on empty indoor tiles
+	if overlay_mode != OVERLAY_NONE:
 		var font := ThemeDB.fallback_font
 		if font != null:
 			for y in range(g.height):
 				for x in range(g.width):
 					var i := g.idx(x, y)
 					if g.terrain[i] == GreenhouseGrid.TERRAIN_FLOOR and g.module_ids[i].is_empty():
-						draw_string(font, Vector2(float(x) * ts + 14.0, float(y) * ts + 38.0), "%d℃" % int(round(g.temperature[i])), HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color(0.96, 0.98, 1.0, 0.9))
+						var val_str := _format_overlay_value(g, i, false)
+						var pos_txt := Vector2(float(x) * ts + 12.0, float(y) * ts + 38.0)
+						draw_string(font, pos_txt + Vector2(1, 1), val_str, HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(0.04, 0.07, 0.12, 0.78))
+						draw_string(font, pos_txt, val_str, HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(0.98, 0.99, 1.0, 0.94))
 
 	# 5. Crew Agents
 	for agent in sim.crew_agents:
@@ -318,7 +378,7 @@ func _draw() -> void:
 			var w_pulse := 0.55 + 0.45 * sin(_anim_time * 6.0)
 			draw_arc(pos, 18.0, 0.0, TAU, 24, Color(1.0, 0.38, 0.28, w_pulse), 2.0)
 
-	# 6. Hover preview & range indicator
+	# 6. Hover preview, range indicator & blocked marker
 	if g.in_bounds(hover_cell.x, hover_cell.y):
 		var hrect := Rect2(float(hover_cell.x) * ts, float(hover_cell.y) * ts, ts, ts)
 		if active_tool == "inspect":
@@ -327,9 +387,16 @@ func _draw() -> void:
 				draw_texture_rect(htex, hrect, false, Color(0.6, 0.88, 1.0, 0.8))
 		elif active_tool == "demolish":
 			var chk := g.can_demolish(hover_cell.x, hover_cell.y)
-			var col := Color(1.0, 0.38, 0.32, 0.45) if bool(chk.get("ok", false)) else Color(0.55, 0.55, 0.62, 0.25)
+			var ok := bool(chk.get("ok", false))
+			var col := Color(1.0, 0.52, 0.22, 0.38) if ok else Color(0.92, 0.24, 0.24, 0.22)
+			var border_col := Color(1.0, 0.64, 0.28, 0.95) if ok else Color(1.0, 0.34, 0.34, 0.90)
 			draw_rect(hrect.grow(-2.0), col, true)
-			draw_rect(hrect.grow(-2.0), Color(1.0, 0.42, 0.36, 0.9), false, 2.0)
+			draw_rect(hrect.grow(-2.0), border_col, false, 2.5)
+			if not ok:
+				var p1 := hrect.position + Vector2(14, 14)
+				var p2 := hrect.end - Vector2(14, 14)
+				draw_line(p1, p2, Color(1.0, 0.36, 0.36, 0.85), 2.5)
+				draw_line(Vector2(p2.x, p1.y), Vector2(p1.x, p2.y), Color(1.0, 0.36, 0.36, 0.85), 2.5)
 		else:
 			var chk := g.can_build(hover_cell.x, hover_cell.y, active_tool, sim.materials)
 			var ok := bool(chk.get("ok", false))
@@ -341,13 +408,18 @@ func _draw() -> void:
 				var c := g.cell_to_world_center(hover_cell.x, hover_cell.y)
 				var rcol := Color(1.0, 0.72, 0.28, 0.16) if ok else Color(1.0, 0.3, 0.3, 0.12)
 				draw_circle(c, float(show_rad) * ts + ts * 0.35, rcol)
-				draw_arc(c, float(show_rad) * ts + ts * 0.35, 0.0, TAU, 48, Color(1.0, 0.8, 0.35, 0.6), 2.0)
-			var ghost_col := Color(0.4, 1.0, 0.62, 0.72) if ok else Color(1.0, 0.35, 0.35, 0.62)
+				draw_arc(c, float(show_rad) * ts + ts * 0.35, 0.0, TAU, 48, Color(1.0, 0.8, 0.35, 0.6) if ok else Color(1.0, 0.38, 0.34, 0.55), 2.0)
+			var ghost_col := Color(0.4, 1.0, 0.62, 0.76) if ok else Color(1.0, 0.35, 0.35, 0.62)
 			var sp := String(mod.get("sprite", ""))
 			var mtex: Texture2D = _textures.get(sp, null)
 			if mtex != null:
 				draw_texture_rect(mtex, hrect.grow(-3.0), false, ghost_col)
 			draw_rect(hrect.grow(-1.0), ghost_col, false, 2.5)
+			if not ok:
+				var p1 := hrect.position + Vector2(14, 14)
+				var p2 := hrect.end - Vector2(14, 14)
+				draw_line(p1, p2, Color(1.0, 0.36, 0.36, 0.85), 2.5)
+				draw_line(Vector2(p2.x, p1.y), Vector2(p1.x, p2.y), Color(1.0, 0.36, 0.36, 0.85), 2.5)
 
 	# 7. Selected cell bracket
 	if g.in_bounds(selected_cell.x, selected_cell.y):
@@ -378,3 +450,56 @@ func _temp_to_color(t: float, alpha: float) -> Color:
 	else:
 		var k := clampf((t - 22.0) / 14.0, 0.0, 1.0)
 		return Color(0.32, 0.88, 0.42, alpha).lerp(Color(0.98, 0.52, 0.22, alpha), k)
+
+
+func _light_to_color(light_val: float, alpha: float) -> Color:
+	var lv := clampf(light_val, 0.0, 100.0)
+	if lv <= 20.0:
+		var k := lv / 20.0
+		return Color(0.09, 0.13, 0.32, alpha).lerp(Color(0.16, 0.34, 0.54, alpha), k)
+	elif lv <= 55.0:
+		var k := (lv - 20.0) / 35.0
+		return Color(0.16, 0.34, 0.54, alpha).lerp(Color(0.76, 0.80, 0.26, alpha), k)
+	else:
+		var k := (lv - 55.0) / 45.0
+		return Color(0.76, 0.80, 0.26, alpha).lerp(Color(1.0, 0.92, 0.36, alpha), k)
+
+
+func _humidity_to_color(hum_val: float, alpha: float) -> Color:
+	var hv := clampf(hum_val, 15.0, 95.0)
+	if hv <= 38.0:
+		var k := (hv - 15.0) / 23.0
+		return Color(0.86, 0.58, 0.24, alpha).lerp(Color(0.32, 0.78, 0.68, alpha), k)
+	elif hv <= 68.0:
+		var k := (hv - 38.0) / 30.0
+		return Color(0.32, 0.78, 0.68, alpha).lerp(Color(0.22, 0.70, 0.94, alpha), k)
+	else:
+		var k := (hv - 68.0) / 27.0
+		return Color(0.22, 0.70, 0.94, alpha).lerp(Color(0.18, 0.32, 0.86, alpha), k)
+
+
+func _co2_to_color(co2_val: float, alpha: float) -> Color:
+	var cv := clampf(co2_val, 180.0, 1500.0)
+	if cv <= 420.0:
+		var k := (cv - 180.0) / 240.0
+		return Color(0.36, 0.32, 0.56, alpha).lerp(Color(0.24, 0.68, 0.58, alpha), k)
+	elif cv <= 850.0:
+		var k := (cv - 420.0) / 430.0
+		return Color(0.24, 0.68, 0.58, alpha).lerp(Color(0.56, 0.90, 0.32, alpha), k)
+	else:
+		var k := (cv - 850.0) / 650.0
+		return Color(0.56, 0.90, 0.32, alpha).lerp(Color(0.96, 0.46, 0.24, alpha), k)
+
+
+func _format_overlay_value(g: GreenhouseGrid, i: int, compact: bool) -> String:
+	match overlay_mode:
+		OVERLAY_THERMAL:
+			return "%d°" % int(round(g.temperature[i])) if compact else "%d℃" % int(round(g.temperature[i]))
+		OVERLAY_LIGHT:
+			return "%d%%" % int(round(g.light_level[i]))
+		OVERLAY_HUMIDITY:
+			return "%d%%" % int(round(g.humidity[i]))
+		OVERLAY_CO2:
+			return "%d" % int(round(g.co2_level[i]))
+		_:
+			return ""

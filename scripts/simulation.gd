@@ -52,6 +52,8 @@ var avg_indoor_temp: float = 12.0
 var min_indoor_temp: float = 12.0
 var max_indoor_temp: float = 12.0
 var avg_indoor_light: float = 35.0
+var avg_indoor_humidity: float = 54.0
+var avg_indoor_co2: float = 520.0
 var active_planters: int = 0
 var mature_planters: int = 0
 var total_harvested: int = 0
@@ -123,6 +125,8 @@ func reset() -> void:
 	_recompute_light_and_humidity()
 	for _k in range(10):
 		_step_thermal(thermal_interval)
+		_step_humidity(thermal_interval)
+		_step_co2(thermal_interval)
 	_update_telemetry()
 	outcome_changed.emit(game_outcome, outcome_reason)
 	state_changed.emit()
@@ -259,14 +263,18 @@ func try_harvest(x: int, y: int) -> Dictionary:
 	food += food_gain
 	materials += mat_gain
 	total_harvested += 1
-	# Berry harvest lifts crew morale slightly
-	if cid == "frost_berry":
+	var morale_bonus := float(crop.get("morale_bonus", 0.0))
+	var warmth_bonus := float(crop.get("warmth_bonus", 0.0))
+	if morale_bonus > 0.0 or warmth_bonus > 0.0:
 		for idx_c in range(crew_agents.size()):
 			var ag: Dictionary = crew_agents[idx_c]
 			if bool(ag["alive"]):
-				ag["morale"] = minf(100.0, float(ag["morale"]) + 5.0)
+				if morale_bonus > 0.0:
+					ag["morale"] = minf(100.0, float(ag["morale"]) + morale_bonus)
+				if warmth_bonus > 0.0:
+					ag["warmth"] = minf(100.0, float(ag["warmth"]) + warmth_bonus)
 				crew_agents[idx_c] = ag
-	grid.crop_ids[i] = selected_crop_id
+	grid.crop_ids[i] = cid
 	grid.crop_progress[i] = 0.0
 	grid.crop_frost_damage[i] = 0.0
 	_update_telemetry()
@@ -289,6 +297,23 @@ func set_planter_crop(x: int, y: int, crop_id: String) -> bool:
 	grid.crop_frost_damage[i] = 0.0
 	state_changed.emit()
 	return true
+
+
+func cycle_planter_crop(x: int, y: int) -> Dictionary:
+	if not grid.in_bounds(x, y):
+		return {"ok": false, "reason": "超出地图边界"}
+	var i := grid.idx(x, y)
+	if grid.module_ids[i] != "planter":
+		return {"ok": false, "reason": "该格不是种植架"}
+	if config_loader.crop_order.is_empty():
+		return {"ok": false, "reason": "无可用作物品种"}
+	var cur := config_loader.crop_order.find(grid.crop_ids[i])
+	var nxt := (cur + 1) % config_loader.crop_order.size()
+	var next_id := config_loader.crop_order[nxt]
+	set_planter_crop(x, y, next_id)
+	var cname := String(config_loader.get_crop(next_id).get("name", next_id))
+	toast_message.emit("种植架 (%d, %d) 改种：%s" % [x, y, cname], false)
+	return {"ok": true, "crop_id": next_id, "crop_name": cname}
 
 
 func step(delta: float) -> void:
@@ -327,11 +352,13 @@ func step(delta: float) -> void:
 		_recompute_light_and_humidity()
 		_field_dirty = false
 
-	# 3. Thermal field diffusion on fixed interval
+	# 3. 4D Microclimate diffusion (Thermal, Humidity, CO2) on fixed interval
 	thermal_timer += dt
 	while thermal_timer >= thermal_interval:
 		thermal_timer -= thermal_interval
 		_step_thermal(thermal_interval)
+		_step_humidity(thermal_interval)
+		_step_co2(thermal_interval)
 
 	# 4. Crop growth tick
 	_step_crops(dt)
@@ -372,12 +399,7 @@ func _recompute_light_and_humidity() -> void:
 	for y in range(h):
 		for x in range(w):
 			var i := grid.idx(x, y)
-			if grid.terrain[i] == GreenhouseGrid.TERRAIN_FLOOR:
-				grid.light_level[i] = ambient_light
-				grid.humidity[i] = 56.0
-			else:
-				grid.light_level[i] = ambient_light
-				grid.humidity[i] = 25.0
+			grid.light_level[i] = ambient_light
 
 	for y in range(h):
 		for x in range(w):
@@ -401,6 +423,7 @@ func _recompute_light_and_humidity() -> void:
 							if grid.terrain[ni] == GreenhouseGrid.TERRAIN_FLOOR:
 								var falloff := 1.0 - (dist / (float(l_rad) + 1.0))
 								grid.light_level[ni] = clampf(grid.light_level[ni] + l_out * falloff, 0.0, 100.0)
+			# Immediate gentle humidity nudge on module build/demolish for instant feedback
 			var hum_delta := float(mod.get("humidity_delta", 0.0)) * power_efficiency
 			if absf(hum_delta) > 0.01:
 				var h_rad := 3 if hum_delta < 0.0 else 1
@@ -415,7 +438,131 @@ func _recompute_light_and_humidity() -> void:
 							var dist := sqrt(float(dx * dx + dy * dy))
 							if dist <= float(h_rad) + 0.25:
 								var falloff := 1.0 - (dist / (float(h_rad) + 1.2))
-								grid.humidity[ni] = clampf(grid.humidity[ni] + hum_delta * falloff, 15.0, 95.0)
+								grid.humidity[ni] = clampf(grid.humidity[ni] + hum_delta * falloff * 0.45, 15.0, 95.0)
+
+
+func _step_humidity(dt: float) -> void:
+	var w := grid.width
+	var h := grid.height
+	var total := w * h
+	for i in range(total):
+		grid.humidity_scratch[i] = grid.humidity[i]
+
+	var water_recovered := 0.0
+	for y in range(h):
+		for x in range(w):
+			var i := grid.idx(x, y)
+			var mid := grid.module_ids[i]
+			if mid.is_empty():
+				continue
+			var mod := config_loader.get_module(mid)
+			var hum_delta := float(mod.get("humidity_delta", 0.0)) * power_efficiency
+			if absf(hum_delta) <= 0.01:
+				continue
+			if mid == "dehumidifier" and power_efficiency > 0.2:
+				water_recovered += 0.35 * power_efficiency * dt
+			var h_rad := 3 if hum_delta < 0.0 else 1
+			for dy in range(-h_rad, h_rad + 1):
+				for dx in range(-h_rad, h_rad + 1):
+					var nx := x + dx
+					var ny := y + dy
+					if not grid.in_bounds(nx, ny):
+						continue
+					var ni := grid.idx(nx, ny)
+					if grid.terrain[ni] != GreenhouseGrid.TERRAIN_FLOOR:
+						continue
+					var dist := sqrt(float(dx * dx + dy * dy))
+					if dist <= float(h_rad) + 0.25:
+						var falloff := 1.0 - (dist / (float(h_rad) + 1.2))
+						grid.humidity_scratch[ni] += hum_delta * falloff * dt * 0.28
+	if water_recovered > 0.0:
+		water = minf(200.0, water + water_recovered)
+
+	var dirs: Array[Vector2i] = [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]
+	for y in range(h):
+		for x in range(w):
+			var i := grid.idx(x, y)
+			if grid.terrain[i] != GreenhouseGrid.TERRAIN_FLOOR:
+				continue
+			var center := grid.humidity_scratch[i]
+			var sum_nb := 0.0
+			var cnt_nb := 0.0
+			for d: Vector2i in dirs:
+				var nx: int = x + d.x
+				var ny: int = y + d.y
+				if grid.in_bounds(nx, ny):
+					var ni := grid.idx(nx, ny)
+					if grid.terrain[ni] == GreenhouseGrid.TERRAIN_FLOOR:
+						sum_nb += grid.humidity_scratch[ni]
+						cnt_nb += 1.0
+			var diffused := center
+			if cnt_nb > 0.0:
+				diffused = center + ((sum_nb / cnt_nb) - center) * clampf(0.18 * dt * 3.5, 0.0, 0.4)
+			# Gentle equilibration toward indoor baseline 54%
+			diffused = lerpf(diffused, 54.0, clampf(0.03 * dt, 0.0, 0.15))
+			grid.humidity[i] = clampf(diffused, 15.0, 95.0)
+
+
+func _step_co2(dt: float) -> void:
+	var w := grid.width
+	var h := grid.height
+	var total := w * h
+	for i in range(total):
+		grid.co2_scratch[i] = grid.co2_level[i]
+
+	# Crew breathing adds CO2 around their current tile
+	for ag in crew_agents:
+		if not bool(ag.get("alive", true)):
+			continue
+		var c := grid.world_to_cell(ag["pos"])
+		if grid.in_bounds(c.x, c.y):
+			var ci := grid.idx(c.x, c.y)
+			if grid.terrain[ci] == GreenhouseGrid.TERRAIN_FLOOR:
+				grid.co2_scratch[ci] += 36.0 * dt
+			for d: Vector2i in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:
+				var nx: int = c.x + d.x
+				var ny: int = c.y + d.y
+				if grid.in_bounds(nx, ny):
+					var ni := grid.idx(nx, ny)
+					if grid.terrain[ni] == GreenhouseGrid.TERRAIN_FLOOR:
+						grid.co2_scratch[ni] += 14.0 * dt
+
+	# Modules & growing crops affect local CO2
+	for y in range(h):
+		for x in range(w):
+			var i := grid.idx(x, y)
+			var mid := grid.module_ids[i]
+			if mid.is_empty():
+				continue
+			if mid == "planter" and not grid.crop_ids[i].is_empty() and grid.crop_progress[i] < 1.0:
+				var photo := clampf(grid.light_level[i] / 50.0, 0.15, 1.4)
+				grid.co2_scratch[i] -= 14.0 * photo * dt
+			elif mid == "kitchen_hub" or mid == "reactor":
+				grid.co2_scratch[i] += 12.0 * dt
+
+	var dirs: Array[Vector2i] = [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]
+	for y in range(h):
+		for x in range(w):
+			var i := grid.idx(x, y)
+			if grid.terrain[i] != GreenhouseGrid.TERRAIN_FLOOR:
+				continue
+			var center := grid.co2_scratch[i]
+			var sum_nb := 0.0
+			var cnt_nb := 0.0
+			for d: Vector2i in dirs:
+				var nx: int = x + d.x
+				var ny: int = y + d.y
+				if grid.in_bounds(nx, ny):
+					var ni := grid.idx(nx, ny)
+					if grid.terrain[ni] == GreenhouseGrid.TERRAIN_FLOOR:
+						sum_nb += grid.co2_scratch[ni]
+						cnt_nb += 1.0
+			var diffused := center
+			if cnt_nb > 0.0:
+				diffused = center + ((sum_nb / cnt_nb) - center) * clampf(0.22 * dt * 3.5, 0.0, 0.45)
+			# Slow ventilation exchange with ambient 420 ppm
+			diffused = lerpf(diffused, 420.0, clampf(0.025 * dt, 0.0, 0.15))
+			grid.co2_level[i] = clampf(diffused, 180.0, 1500.0)
 
 
 func _step_thermal(dt: float) -> void:
@@ -494,6 +641,66 @@ func _step_thermal(dt: float) -> void:
 			grid.temperature[i] = clampf(diffused, min_temp, max_temp)
 
 
+func compute_crop_growth_factors(cell_idx: int) -> Dictionary:
+	var cid := grid.crop_ids[cell_idx]
+	var crop := config_loader.get_crop(cid)
+	if crop.is_empty():
+		return {"total": 0.0, "temp": 0.0, "light": 0.0, "humidity": 0.0, "co2": 0.0, "frozen": false}
+
+	var local_temp := grid.temperature[cell_idx]
+	var min_t := float(crop.get("min_temp", 4.0))
+	if local_temp < min_t:
+		return {"total": 0.0, "temp": 0.0, "light": 0.0, "humidity": 0.0, "co2": 0.0, "frozen": true}
+
+	var ideal_min := float(crop.get("ideal_min", 12.0))
+	var ideal_max := float(crop.get("ideal_max", 24.0))
+	var temp_factor := 1.0
+	if local_temp < ideal_min:
+		temp_factor = lerpf(0.35, 1.0, clampf((local_temp - min_t) / maxf(ideal_min - min_t, 1.0), 0.0, 1.0))
+	elif local_temp > ideal_max:
+		temp_factor = lerpf(1.0, 0.45, clampf((local_temp - ideal_max) / 12.0, 0.0, 1.0))
+
+	var min_l := float(crop.get("min_light", 25.0))
+	var local_light := grid.light_level[cell_idx]
+	var light_factor := 0.35
+	if local_light >= min_l:
+		light_factor = lerpf(0.58, 1.15, clampf((local_light - min_l) / 55.0, 0.0, 1.0))
+
+	var local_hum := grid.humidity[cell_idx]
+	var h_min := float(crop.get("ideal_hum_min", 40.0))
+	var h_max := float(crop.get("ideal_hum_max", 72.0))
+	var hum_factor := 1.0
+	if local_hum < h_min:
+		hum_factor = lerpf(0.55, 1.0, clampf((local_hum - 15.0) / maxf(h_min - 15.0, 1.0), 0.0, 1.0))
+	elif local_hum > h_max:
+		hum_factor = lerpf(1.0, 0.55, clampf((local_hum - h_max) / maxf(95.0 - h_max, 1.0), 0.0, 1.0))
+
+	var local_co2 := grid.co2_level[cell_idx]
+	var ideal_co2 := float(crop.get("ideal_co2", 520.0))
+	var co2_factor := 1.0
+	if local_co2 < ideal_co2:
+		co2_factor = lerpf(0.50, 1.0, clampf((local_co2 - 200.0) / maxf(ideal_co2 - 200.0, 1.0), 0.0, 1.0))
+	elif local_co2 <= 1100.0:
+		co2_factor = lerpf(1.0, 1.18, clampf((local_co2 - ideal_co2) / maxf(1100.0 - ideal_co2, 1.0), 0.0, 1.0))
+	else:
+		co2_factor = lerpf(1.18, 0.82, clampf((local_co2 - 1100.0) / 400.0, 0.0, 1.0))
+
+	return {
+		"total": temp_factor * light_factor * hum_factor * co2_factor,
+		"temp": temp_factor,
+		"light": light_factor,
+		"humidity": hum_factor,
+		"co2": co2_factor,
+		"frozen": false,
+	}
+
+
+func get_cell_growth_rate(x: int, y: int) -> Dictionary:
+	if not grid.in_bounds(x, y):
+		return {"total": 0.0, "temp": 0.0, "light": 0.0, "humidity": 0.0, "co2": 0.0, "frozen": false}
+	return compute_crop_growth_factors(grid.idx(x, y))
+
+
 func _step_crops(dt: float) -> void:
 	var day_sec := slot_duration * float(slots.size())
 	var total := grid.width * grid.height
@@ -509,28 +716,13 @@ func _step_crops(dt: float) -> void:
 		var crop := config_loader.get_crop(cid)
 		if crop.is_empty():
 			continue
-		var local_temp := grid.temperature[i]
-		var min_t := float(crop.get("min_temp", 4.0))
-		if local_temp < min_t:
-			if local_temp < 0.0:
+		var factors := compute_crop_growth_factors(i)
+		if bool(factors["frozen"]):
+			if grid.temperature[i] < 0.0:
 				grid.crop_frost_damage[i] = minf(1.0, grid.crop_frost_damage[i] + dt * 0.04)
 			continue
-		var ideal_min := float(crop.get("ideal_min", 12.0))
-		var ideal_max := float(crop.get("ideal_max", 24.0))
-		var temp_factor := 1.0
-		if local_temp < ideal_min:
-			temp_factor = lerpf(0.35, 1.0, clampf((local_temp - min_t) / maxf(ideal_min - min_t, 1.0), 0.0, 1.0))
-		elif local_temp > ideal_max:
-			temp_factor = lerpf(1.0, 0.45, clampf((local_temp - ideal_max) / 12.0, 0.0, 1.0))
-
-		var min_l := float(crop.get("min_light", 25.0))
-		var local_light := grid.light_level[i]
-		var light_factor := 0.35
-		if local_light >= min_l:
-			light_factor = lerpf(0.55, 1.15, clampf((local_light - min_l) / 60.0, 0.0, 1.0))
-
 		var grow_sec := maxf(float(crop.get("growth_days", 1.5)) * day_sec, 10.0)
-		var delta_prog := (dt / grow_sec) * temp_factor * light_factor
+		var delta_prog := (dt / grow_sec) * float(factors["total"])
 		grid.crop_progress[i] = minf(1.0, grid.crop_progress[i] + delta_prog)
 
 
@@ -725,6 +917,8 @@ func _step_crew(dt: float) -> void:
 func _update_telemetry() -> void:
 	var sum_t := 0.0
 	var sum_l := 0.0
+	var sum_h := 0.0
+	var sum_co2 := 0.0
 	var cnt := 0
 	var t_min := 999.0
 	var t_max := -999.0
@@ -736,6 +930,8 @@ func _update_telemetry() -> void:
 			var tv := grid.temperature[i]
 			sum_t += tv
 			sum_l += grid.light_level[i]
+			sum_h += grid.humidity[i]
+			sum_co2 += grid.co2_level[i]
 			cnt += 1
 			if tv < t_min:
 				t_min = tv
@@ -748,6 +944,8 @@ func _update_telemetry() -> void:
 	if cnt > 0:
 		avg_indoor_temp = sum_t / float(cnt)
 		avg_indoor_light = sum_l / float(cnt)
+		avg_indoor_humidity = sum_h / float(cnt)
+		avg_indoor_co2 = sum_co2 / float(cnt)
 		min_indoor_temp = t_min
 		max_indoor_temp = t_max
 	active_planters = planters

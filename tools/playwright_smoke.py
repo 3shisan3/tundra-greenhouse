@@ -1,0 +1,368 @@
+#!/usr/bin/env python3
+"""Full interactive Playwright smoke & 60s soak test for tundra-greenhouse Web export.
+
+Starts a local Python http.server on an ephemeral port, launches headless Chromium,
+verifies startup <= 10s, runs real keyboard & mouse interactions with programmatic
+assertions against window.__tundraState, optionally runs a 60s continuous stability
+soak, captures screenshot(s) (>20KB, non-blank), and guarantees process cleanup.
+"""
+
+from __future__ import annotations
+
+import argparse
+import math
+import os
+import socket
+import subprocess
+import sys
+import time
+from pathlib import Path
+from playwright.sync_api import sync_playwright
+
+
+def find_free_port() -> int:
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+def cell_to_screen(cx: int, cy: int) -> tuple[float, float]:
+    """Match _center_camera() in main.gd at 1280x720 viewport."""
+    tile = 64.0
+    cam_x = 22.0 * tile * 0.5 + 88.0  # 792.0
+    cam_y = 14.0 * tile * 0.5 + 16.0  # 464.0
+    zoom = 0.76
+    wx = (cx + 0.5) * tile
+    wy = (cy + 0.5) * tile
+    sx = (wx - cam_x) * zoom + 640.0
+    sy = (wy - cam_y) * zoom + 360.0
+    return sx, sy
+
+
+def get_state(page) -> dict:
+    return page.evaluate("() => window.__tundraState || {}")
+
+
+def assert_check(cond: bool, msg: str, results: list[tuple[bool, str]]) -> None:
+    results.append((bool(cond), msg))
+    tag = "PASS" if cond else "FAIL"
+    print(f"  [{tag}] {msg}")
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser()
+    parser.add_argument(
+        "--docs",
+        default=str(Path(__file__).resolve().parent.parent / "docs"),
+        help="Path to exported Web docs/ directory",
+    )
+    parser.add_argument(
+        "--screenshot",
+        required=True,
+        help="Main evidence screenshot output path",
+    )
+    parser.add_argument(
+        "--soak-sec",
+        type=float,
+        default=60.0,
+        help="Continuous soak duration in seconds (default 60s)",
+    )
+    parser.add_argument(
+        "--max-startup-sec",
+        type=float,
+        default=10.0,
+        help="Maximum allowed startup time in seconds",
+    )
+    args = parser.parse_args()
+
+    shot_path = Path(args.screenshot).resolve()
+    shot_path.parent.mkdir(parents=True, exist_ok=True)
+    port = find_free_port()
+
+    srv = subprocess.Popen(
+        [
+            sys.executable,
+            "-m",
+            "http.server",
+            str(port),
+            "--bind",
+            "127.0.0.1",
+            "--directory",
+            str(Path(args.docs).resolve()),
+        ],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+    )
+
+    results: list[tuple[bool, str]] = []
+    console_errors: list[str] = []
+    page_errors: list[str] = []
+    failed_reqs: list[tuple[str, str]] = []
+
+    try:
+        for _ in range(50):
+            try:
+                with socket.create_connection(("127.0.0.1", port), timeout=0.2):
+                    break
+            except OSError:
+                time.sleep(0.1)
+
+        with sync_playwright() as p:
+            browser = p.chromium.launch(headless=True)
+            try:
+                context = browser.new_context(viewport={"width": 1280, "height": 720})
+                page = context.new_page()
+                page.on(
+                    "console",
+                    lambda m: console_errors.append(m.text) if m.type == "error" else None,
+                )
+                page.on("pageerror", lambda e: page_errors.append(str(e)))
+                page.on("requestfailed", lambda r: failed_reqs.append((r.url, str(r.failure))))
+
+                url = f"http://127.0.0.1:{port}/index.html"
+                print(f"Opening {url} ...")
+                t0 = time.perf_counter()
+                resp = page.goto(url, wait_until="domcontentloaded", timeout=30000)
+                assert_check(resp is not None and resp.status == 200, f"HTTP 200 loaded ({resp.status if resp else None})", results)
+
+                page.wait_for_function("() => !document.getElementById('status')", timeout=30000)
+                page.wait_for_function("() => window.__tundraState && window.__tundraState.ready === true", timeout=15000)
+                startup_sec = time.perf_counter() - t0
+                print(f"Startup completed in {startup_sec:.2f}s")
+                assert_check(startup_sec <= args.max_startup_sec, f"Startup <= {args.max_startup_sec:.1f}s (actual {startup_sec:.2f}s)", results)
+
+                # Focus canvas cleanly
+                page.mouse.click(640, 360)
+                page.wait_for_timeout(500)
+
+                st_init = get_state(page)
+                assert_check(st_init.get("crew_alive") == 4, f"Initial crew alive == 4 (got {st_init.get('crew_alive')})", results)
+                assert_check(st_init.get("sfx_loaded") == 8, f"8 Kenney SFX streams loaded (got {st_init.get('sfx_loaded')})", results)
+                assert_check(int(st_init.get("crop_count", 0)) >= 6, f">=6 crops loaded (got {st_init.get('crop_count')})", results)
+                assert_check(st_init.get("overlay") == "none", f"Initial overlay == none (got {st_init.get('overlay')})", results)
+
+                # Capture clean main evidence screenshot
+                page.screenshot(path=str(shot_path))
+                shot_sz = shot_path.stat().st_size
+                assert_check(shot_sz > 20 * 1024, f"Main screenshot > 20KB ({shot_sz} bytes)", results)
+
+                # 1. Pause mask toggle (Space)
+                page.keyboard.press("Space")
+                page.wait_for_timeout(300)
+                st_pause = get_state(page)
+                assert_check(
+                    st_pause.get("paused") is True and st_pause.get("pause_overlay_visible") is True,
+                    f"Space pauses game and shows pause overlay (paused={st_pause.get('paused')}, mask={st_pause.get('pause_overlay_visible')})",
+                    results,
+                )
+                page.keyboard.press("Space")
+                page.wait_for_timeout(300)
+                st_resume = get_state(page)
+                assert_check(
+                    st_resume.get("paused") is False and st_resume.get("pause_overlay_visible") is False,
+                    "Space resumes game and hides pause overlay",
+                    results,
+                )
+
+                # 2. 4D Microclimate overlay layer switcher (H / L / U / O)
+                page.keyboard.press("KeyH")
+                page.wait_for_timeout(250)
+                st_th = get_state(page)
+                assert_check(
+                    st_th.get("overlay") == "thermal" and st_th.get("legend_visible") is True,
+                    f"KeyH activates thermal overlay + legend (overlay={st_th.get('overlay')})",
+                    results,
+                )
+                page.keyboard.press("KeyL")
+                page.wait_for_timeout(250)
+                st_li = get_state(page)
+                assert_check(
+                    st_li.get("overlay") == "light" and st_li.get("legend_visible") is True,
+                    f"KeyL switches to light overlay + legend (overlay={st_li.get('overlay')})",
+                    results,
+                )
+                page.keyboard.press("KeyU")
+                page.wait_for_timeout(250)
+                st_hu = get_state(page)
+                assert_check(
+                    st_hu.get("overlay") == "humidity" and st_hu.get("legend_visible") is True,
+                    f"KeyU switches to humidity overlay + legend (overlay={st_hu.get('overlay')})",
+                    results,
+                )
+                page.keyboard.press("KeyO")
+                page.wait_for_timeout(250)
+                st_co = get_state(page)
+                assert_check(
+                    st_co.get("overlay") == "co2" and st_co.get("legend_visible") is True,
+                    f"KeyO switches to CO2 overlay + legend (overlay={st_co.get('overlay')})",
+                    results,
+                )
+                page.keyboard.press("KeyO")
+                page.wait_for_timeout(250)
+                st_no = get_state(page)
+                assert_check(
+                    st_no.get("overlay") == "none" and st_no.get("legend_visible") is False,
+                    "KeyO again returns to normal view and hides legend",
+                    results,
+                )
+
+                # 3. Collapsible crew detail panel (Tab)
+                page.keyboard.press("Tab")
+                page.wait_for_timeout(250)
+                st_cc = get_state(page)
+                assert_check(
+                    st_cc.get("crew_collapsed") is True and st_cc.get("crew_list_visible") is False,
+                    "Tab collapses crew detail panel",
+                    results,
+                )
+                page.keyboard.press("Tab")
+                page.wait_for_timeout(250)
+                st_ce = get_state(page)
+                assert_check(
+                    st_ce.get("crew_collapsed") is False and st_ce.get("crew_list_visible") is True,
+                    "Tab expands crew detail panel back",
+                    results,
+                )
+
+                # 4. Build tool + Hover blocked reason on outdoor snow + Valid build + Demolish + Fixed facility block reason
+                page.keyboard.press("Digit3")  # heater (cost 35)
+                page.wait_for_timeout(250)
+                st_tool = get_state(page)
+                assert_check(st_tool.get("tool") == "heater", f"Digit3 selects heater (got {st_tool.get('tool')})", results)
+
+                snow_x, snow_y = cell_to_screen(1, 4)
+                page.mouse.move(snow_x, snow_y)
+                page.wait_for_timeout(300)
+                st_snow = get_state(page)
+                assert_check(
+                    st_snow.get("hover_blocked") is True and "保温舱" in str(st_snow.get("hover_reason", "")),
+                    f"Hovering outdoor snow shows build block reason ({st_snow.get('hover_reason')})",
+                    results,
+                )
+
+                mat_before = int(st_snow.get("materials", 0))
+                in_x, in_y = cell_to_screen(12, 8)
+                page.mouse.move(in_x, in_y)
+                page.wait_for_timeout(300)
+                st_in = get_state(page)
+                assert_check(
+                    st_in.get("hover_blocked") is False,
+                    f"Hovering empty indoor cell (12,8) is buildable (cell={st_in.get('hover_cell')})",
+                    results,
+                )
+
+                page.mouse.click(in_x, in_y)
+                page.wait_for_timeout(350)
+                st_built = get_state(page)
+                assert_check(
+                    int(st_built.get("materials", 0)) == mat_before - 35,
+                    f"Clicking (12,8) builds heater and deducts 35 materials ({mat_before} -> {st_built.get('materials')})",
+                    results,
+                )
+
+                # Demolish mode: check fixed reactor block reason, then demolish newly built heater
+                page.keyboard.press("KeyX")
+                page.wait_for_timeout(250)
+                rx, ry = cell_to_screen(4, 6)
+                page.mouse.move(rx, ry)
+                page.wait_for_timeout(300)
+                st_fix = get_state(page)
+                assert_check(
+                    st_fix.get("hover_blocked") is True and "固定设施" in str(st_fix.get("hover_reason", "")),
+                    f"Demolish hover on fixed reactor shows block reason ({st_fix.get('hover_reason')})",
+                    results,
+                )
+
+                page.mouse.move(in_x, in_y)
+                page.wait_for_timeout(250)
+                page.mouse.click(in_x, in_y)
+                page.wait_for_timeout(350)
+                st_demo = get_state(page)
+                expected_after = mat_before - 35 + round(35 * 0.75)
+                assert_check(
+                    int(st_demo.get("materials", 0)) == expected_after,
+                    f"Demolishing heater refunds 75% materials ({st_built.get('materials')} -> {st_demo.get('materials')})",
+                    results,
+                )
+
+                page.keyboard.press("Escape")
+                page.wait_for_timeout(200)
+                assert_check(get_state(page).get("tool") == "inspect", "Escape returns to inspect mode", results)
+
+                # 5. Per-tile planter crop switch (V), default crop cycle (C) & Mute toggle (M)
+                px, py = cell_to_screen(9, 5)  # starter planter
+                page.mouse.click(px, py)
+                page.wait_for_timeout(250)
+                pcrop_before = get_state(page).get("selected_planter_crop")
+                page.keyboard.press("KeyV")
+                page.wait_for_timeout(250)
+                pcrop_after = get_state(page).get("selected_planter_crop")
+                assert_check(
+                    bool(pcrop_before) and pcrop_after != pcrop_before,
+                    f"KeyV switches crop on selected planter (9,5) ({pcrop_before} -> {pcrop_after})",
+                    results,
+                )
+
+                crop_before = get_state(page).get("selected_crop")
+                page.keyboard.press("KeyC")
+                page.wait_for_timeout(250)
+                crop_after = get_state(page).get("selected_crop")
+                assert_check(crop_after != crop_before, f"KeyC switches default crop ({crop_before} -> {crop_after})", results)
+
+                page.keyboard.press("KeyM")
+                page.wait_for_timeout(200)
+                assert_check(get_state(page).get("muted") is True, "KeyM mutes audio", results)
+                page.keyboard.press("KeyM")
+                page.wait_for_timeout(200)
+                assert_check(get_state(page).get("muted") is False, "KeyM unmutes audio", results)
+
+                # 6. Continuous soak stability test (default 60s)
+                if args.soak_sec > 0:
+                    st_soak_start = get_state(page)
+                    sim_t0 = float(st_soak_start.get("sim_seconds", 0.0))
+                    f0 = int(st_soak_start.get("frame", 0))
+                    print(f"Running continuous {args.soak_sec:.0f}s stability soak...")
+                    soak_t0 = time.perf_counter()
+                    while time.perf_counter() - soak_t0 < args.soak_sec:
+                        page.wait_for_timeout(2000)
+                        if console_errors or page_errors:
+                            break
+                    soak_elapsed = time.perf_counter() - soak_t0
+                    st_soak_end = get_state(page)
+                    sim_t1 = float(st_soak_end.get("sim_seconds", 0.0))
+                    f1 = int(st_soak_end.get("frame", 0))
+                    assert_check(
+                        sim_t1 > sim_t0 + max(5.0, args.soak_sec * 0.25) and f1 > f0 + 30,
+                        f"Continuous {soak_elapsed:.1f}s soak alive (sim {sim_t0:.1f}s -> {sim_t1:.1f}s, frames +{f1 - f0}, day={st_soak_end.get('day')}, comm={st_soak_end.get('comm_pct')}%)",
+                        results,
+                    )
+
+            finally:
+                browser.close()
+
+        assert_check(len(console_errors) == 0, f"Console errors == 0 (got {len(console_errors)})", results)
+        assert_check(len(page_errors) == 0, f"Page errors == 0 (got {len(page_errors)})", results)
+        assert_check(len(failed_reqs) == 0, f"Failed requests == 0 (got {len(failed_reqs)})", results)
+
+        for err in console_errors:
+            print(f"  [console.error] {err}")
+        for err in page_errors:
+            print(f"  [pageerror] {err}")
+        for u, f in failed_reqs:
+            print(f"  [requestfailed] {u} -> {f}")
+
+        passed = sum(1 for ok, _ in results if ok)
+        failed = sum(1 for ok, _ in results if not ok)
+        print(f"Playwright smoke summary: {passed} passed, {failed} failed")
+        return 0 if failed == 0 else 1
+    finally:
+        srv.terminate()
+        try:
+            srv.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            srv.kill()
+            srv.wait()
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
