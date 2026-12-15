@@ -4,16 +4,16 @@
   "lane": "C",
   "tech": "Godot 4.7.2 + GDScript（2D / gl_compatibility / Web nothreads 导出）",
   "size": "XL",
-  "phase": "M1",
-  "milestone": "完成 M1-3（6 类功能模块独立环境联动、耐久磨损/故障态、F 检修与 E 启停）与 M1-4（4 名队员 4 时段农耕/炊事/维修/通讯/休整排班、网格寻路执行与实时作业状态）",
+  "phase": "M2",
+  "milestone": "M1 全部收口转 M2：完成 M1-5（寒潮风暴/电网过载/设备故障潮周期预告与 G 键应急处置）、M1-6（生鲜保质期批次、T 键冷储低温延缓腐败与 K 键/炊事班热餐烹制，防重复扣算）与 M1-7（寒夜骤降曲线、舷窗/气闸门边界热损与 B 键加热器-储能协同渡峰）",
   "repo": "3shisan3/tundra-greenhouse",
   "url": "https://3shisan3.github.io/tundra-greenhouse/",
   "artifact": "docs/index.html",
   "deploy_status": "ok",
-  "next_step": "实现 M1-5（极地寒潮风暴/供电过载/设备故障周期预告与应急抢修）与 M1-6（生鲜保质期、热餐烹制加工与低温延缓腐败）",
+  "next_step": "实现 M2-1（data/crops.json 作物阵容扩充至 ≥12 种，覆盖主粮/抗寒根茎/高士气果蔬/药用苔藓）与 M2-2（温室模块扩充至 ≥10 种，增补水循环/CO2发生器/热泵/保温隔墙）",
   "blocked": false,
   "blocked_reason": "",
-  "shifts": 3,
+  "shifts": 4,
   "started_at": "2026-12-14T03:21:25+08:00",
-  "updated_at": "2026-12-15T18:38:30+08:00"
+  "updated_at": "2026-12-16T04:39:00+08:00"
 }
