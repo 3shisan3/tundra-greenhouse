@@ -17,6 +17,8 @@ const SFX_PATHS := {
 	"day": "res://assets/audio/sfx_day.ogg",
 	"fault": "res://assets/audio/sfx_fault.ogg",
 	"repair": "res://assets/audio/sfx_repair.ogg",
+	"alert": "res://assets/audio/sfx_alert.ogg",
+	"cook": "res://assets/audio/sfx_cook.ogg",
 }
 
 

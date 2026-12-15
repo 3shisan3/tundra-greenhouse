@@ -97,6 +97,8 @@ FILE_MAP: list[tuple[str, str, str]] = [
     ("assets/icons/ico_schedule.png", "kenney-game-icons", "PNG/White/1x/menuList.png"),
     ("assets/icons/ico_gear.png", "kenney-game-icons", "PNG/White/1x/gear.png"),
     ("assets/icons/ico_check.png", "kenney-game-icons", "PNG/White/1x/checkmark.png"),
+    ("assets/icons/ico_door.png", "kenney-game-icons", "PNG/White/1x/door.png"),
+    ("assets/icons/ico_alert.png", "kenney-game-icons", "PNG/White/1x/exclamation.png"),
     # Audio SFX
     ("assets/audio/sfx_click.ogg", "kenney-interface-sounds", "Audio/click_002.ogg"),
     ("assets/audio/sfx_select.ogg", "kenney-interface-sounds", "Audio/select_002.ogg"),
@@ -108,6 +110,8 @@ FILE_MAP: list[tuple[str, str, str]] = [
     ("assets/audio/sfx_day.ogg", "kenney-interface-sounds", "Audio/bong_001.ogg"),
     ("assets/audio/sfx_fault.ogg", "kenney-interface-sounds", "Audio/glitch_002.ogg"),
     ("assets/audio/sfx_repair.ogg", "kenney-interface-sounds", "Audio/confirmation_002.ogg"),
+    ("assets/audio/sfx_alert.ogg", "kenney-interface-sounds", "Audio/error_008.ogg"),
+    ("assets/audio/sfx_cook.ogg", "kenney-interface-sounds", "Audio/confirmation_004.ogg"),
 ]
 
 

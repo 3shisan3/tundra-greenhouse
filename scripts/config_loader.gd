@@ -8,6 +8,9 @@ var buildable_ids: Array[String] = []
 var crops: Dictionary = {}
 var crop_order: Array[String] = []
 var crew_defs: Array[Dictionary] = []
+var events_config: Dictionary = {}
+var events: Dictionary = {}
+var event_order: Array[String] = []
 var load_errors: Array[String] = []
 
 
@@ -19,11 +22,15 @@ func load_all() -> bool:
 	crops.clear()
 	crop_order.clear()
 	crew_defs.clear()
+	events_config.clear()
+	events.clear()
+	event_order.clear()
 
 	config = _read_json_dict("res://data/config.json")
 	var modules_doc := _read_json_dict("res://data/modules.json")
 	var crops_doc := _read_json_dict("res://data/crops.json")
 	var crew_doc := _read_json_dict("res://data/crew.json")
+	var events_doc := _read_json_dict("res://data/events.json")
 
 	if modules_doc.has("modules") and modules_doc["modules"] is Array:
 		for raw_item in modules_doc["modules"]:
@@ -60,6 +67,20 @@ func load_all() -> bool:
 	else:
 		load_errors.append("crew.json 缺少 crew 数组")
 
+	events_config = events_doc
+	if events_doc.has("events") and events_doc["events"] is Array:
+		for raw_ev in events_doc["events"]:
+			if not (raw_ev is Dictionary):
+				continue
+			var ev: Dictionary = raw_ev
+			var eid := String(ev.get("id", ""))
+			if eid.is_empty():
+				continue
+			events[eid] = ev
+			event_order.append(eid)
+	else:
+		load_errors.append("events.json 缺少 events 数组")
+
 	return load_errors.is_empty() and not config.is_empty()
 
 
@@ -69,6 +90,10 @@ func get_module(module_id: String) -> Dictionary:
 
 func get_crop(crop_id: String) -> Dictionary:
 	return crops.get(crop_id, {})
+
+
+func get_event(event_id: String) -> Dictionary:
+	return events.get(event_id, {})
 
 
 func _read_json_dict(path: String) -> Dictionary:

@@ -48,6 +48,17 @@ var _inspector_actions_row: HBoxContainer
 var _inspector_repair_btn: Button
 var _inspector_toggle_btn: Button
 var _inspector_crop_btn: Button
+var _inspector_kitchen_row: HBoxContainer
+var _inspector_cook_btn: Button
+var _inspector_cold_btn: Button
+
+var _status_strip: PanelContainer
+var _event_icon: TextureRect
+var _event_label: Label
+var _event_action_btn: Button
+var _btn_peak_mode: Button
+var _btn_cold_storage: Button
+var _btn_quick_cook: Button
 
 var _crew_toggle_btn: Button
 var _crew_title_label: Label
@@ -96,6 +107,11 @@ func _ready() -> void:
 	sim.day_changed.connect(_on_day_sfx)
 	sim.module_faulted.connect(_on_module_faulted_sfx)
 	sim.module_repaired.connect(_on_module_repaired_sfx)
+	sim.event_forecasted.connect(_on_event_alert_sfx)
+	sim.event_started.connect(_on_event_started_sfx)
+	sim.event_resolved.connect(_on_event_resolved_sfx)
+	sim.meal_cooked.connect(_on_meal_cooked_sfx)
+	sim.food_spoiled.connect(_on_food_spoiled_sfx)
 	sim.toast_message.connect(_show_toast)
 	sim.outcome_changed.connect(_on_outcome_changed)
 
@@ -261,6 +277,14 @@ func _unhandled_input(event: InputEvent) -> void:
 				_toggle_selected_module()
 			KEY_V:
 				_cycle_selected_planter_crop()
+			KEY_G:
+				_trigger_emergency_action()
+			KEY_K:
+				_trigger_manual_cook()
+			KEY_T:
+				_toggle_cold_storage_action()
+			KEY_B:
+				_cycle_peak_heating_action()
 			KEY_TAB:
 				toggle_crew_collapsed()
 				get_viewport().set_input_as_handled()
@@ -387,6 +411,35 @@ func _cycle_selected_planter_crop() -> void:
 	_publish_web_state()
 
 
+func _trigger_emergency_action() -> void:
+	var res := sim.try_emergency_response()
+	sfx.play("repair" if bool(res.get("ok", false)) else "error")
+	_refresh_hud()
+	_publish_web_state()
+
+
+func _trigger_manual_cook() -> void:
+	var res := sim.try_cook_hot_meal(false)
+	if not bool(res.get("ok", false)):
+		sfx.play("error")
+	_refresh_hud()
+	_publish_web_state()
+
+
+func _toggle_cold_storage_action() -> void:
+	var res := sim.toggle_cold_storage()
+	sfx.play("toggle" if bool(res.get("ok", false)) else "error")
+	_refresh_hud()
+	_publish_web_state()
+
+
+func _cycle_peak_heating_action() -> void:
+	sim.cycle_peak_heating_mode()
+	sfx.play("toggle")
+	_refresh_hud()
+	_publish_web_state()
+
+
 func toggle_crew_collapsed() -> bool:
 	_crew_collapsed = not _crew_collapsed
 	sfx.play("toggle")
@@ -438,6 +491,26 @@ func _on_module_faulted_sfx(_cell: Vector2i, _module_name: String, _fault_label:
 
 func _on_module_repaired_sfx(_cell: Vector2i, _module_name: String) -> void:
 	sfx.play("repair")
+
+
+func _on_event_alert_sfx(_event_id: String, _title: String, _countdown: float) -> void:
+	sfx.play("alert")
+
+
+func _on_event_started_sfx(_event_id: String, _title: String, _desc: String) -> void:
+	sfx.play("fault")
+
+
+func _on_event_resolved_sfx(_event_id: String, _title: String, _mitigated: bool) -> void:
+	sfx.play("day")
+
+
+func _on_meal_cooked_sfx(_hot_meals_total: int, _raw_used: int) -> void:
+	sfx.play("cook")
+
+
+func _on_food_spoiled_sfx(_crop_name: String, _amount: int) -> void:
+	sfx.play("error")
 
 
 func _on_outcome_changed(outcome: String, reason: String) -> void:
@@ -695,6 +768,66 @@ func _build_hud() -> void:
 	_inspector_crop_btn.visible = false
 	insp_vbox.add_child(_inspector_crop_btn)
 
+	_inspector_kitchen_row = HBoxContainer.new()
+	_inspector_kitchen_row.add_theme_constant_override("separation", 5)
+	_inspector_kitchen_row.visible = false
+	insp_vbox.add_child(_inspector_kitchen_row)
+
+	_inspector_cook_btn = _make_action_btn("烹热餐[K]", "res://assets/icons/ico_check.png", false, func(): _trigger_manual_cook(), 102)
+	_inspector_cook_btn.custom_minimum_size = Vector2(102, 26)
+	_inspector_cook_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_inspector_kitchen_row.add_child(_inspector_cook_btn)
+
+	_inspector_cold_btn = _make_action_btn("冷储[T]", "res://assets/icons/ico_power.png", true, func(): _toggle_cold_storage_action(), 92)
+	_inspector_cold_btn.custom_minimum_size = Vector2(92, 26)
+	_inspector_kitchen_row.add_child(_inspector_cold_btn)
+
+	# --- 1B. CLIMATE / EVENT / SUPPLY QUICK STATUS STRIP (TOP-LEFT BELOW TOP BAR) ---
+	_status_strip = PanelContainer.new()
+	_status_strip.anchor_left = 0.0
+	_status_strip.anchor_top = 0.0
+	_status_strip.offset_left = 10
+	_status_strip.offset_right = 800
+	_status_strip.offset_top = 64
+	_status_strip.offset_bottom = 100
+	_status_strip.add_theme_stylebox_override("panel", _make_panel_style(Color(0.06, 0.11, 0.18, 0.90), Color(0.30, 0.56, 0.76, 0.76), 7, 8, 4))
+	_ui_root.add_child(_status_strip)
+
+	var strip_hbox := HBoxContainer.new()
+	strip_hbox.add_theme_constant_override("separation", 6)
+	strip_hbox.alignment = BoxContainer.ALIGNMENT_BEGIN
+	_status_strip.add_child(strip_hbox)
+
+	_event_icon = _make_icon_rect("res://assets/icons/ico_alert.png", 16, Color(0.62, 0.88, 1.0))
+	_event_icon.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	strip_hbox.add_child(_event_icon)
+
+	_event_label = _make_stat_label(Color(0.84, 0.93, 1.0))
+	_event_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	strip_hbox.add_child(_event_label)
+
+	_event_action_btn = _make_action_btn("应急[G]", "res://assets/icons/ico_warning.png", false, func(): _trigger_emergency_action(), 118)
+	_event_action_btn.custom_minimum_size = Vector2(118, 26)
+	_event_action_btn.visible = false
+	strip_hbox.add_child(_event_action_btn)
+
+	strip_hbox.add_child(VSeparator.new())
+
+	_btn_peak_mode = _make_action_btn("渡峰:智能[B]", "res://assets/icons/ico_power.png", false, func(): _cycle_peak_heating_action(), 108)
+	_btn_peak_mode.custom_minimum_size = Vector2(108, 26)
+	_btn_peak_mode.tooltip_text = "切换加热器与储能夜间协同渡峰策略（快捷键 B）"
+	strip_hbox.add_child(_btn_peak_mode)
+
+	_btn_cold_storage = _make_action_btn("冷储:关[T]", "", true, func(): _toggle_cold_storage_action(), 82)
+	_btn_cold_storage.custom_minimum_size = Vector2(82, 26)
+	_btn_cold_storage.tooltip_text = "开关储粮冷柜（+2W，降温 10℃ 显著延缓生鲜腐败，快捷键 T）"
+	strip_hbox.add_child(_btn_cold_storage)
+
+	_btn_quick_cook = _make_action_btn("烹餐[K]", "", false, func(): _trigger_manual_cook(), 68)
+	_btn_quick_cook.custom_minimum_size = Vector2(68, 26)
+	_btn_quick_cook.tooltip_text = "灶台消耗 2 份生鲜烹制 1 份热餐（快捷键 K）"
+	strip_hbox.add_child(_btn_quick_cook)
+
 	# Collapsible Crew Panel
 	var crew_panel := PanelContainer.new()
 	crew_panel.add_theme_stylebox_override("panel", _make_panel_style(Color(0.06, 0.11, 0.18, 0.91), Color(0.30, 0.54, 0.74, 0.80)))
@@ -917,10 +1050,10 @@ func _build_hud() -> void:
 	_toast_panel.anchor_left = 0.5
 	_toast_panel.anchor_right = 0.5
 	_toast_panel.anchor_top = 0.0
-	_toast_panel.offset_left = -220
-	_toast_panel.offset_right = 220
-	_toast_panel.offset_top = 66
-	_toast_panel.offset_bottom = 100
+	_toast_panel.offset_left = -240
+	_toast_panel.offset_right = 240
+	_toast_panel.offset_top = 106
+	_toast_panel.offset_bottom = 140
 	_toast_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_toast_panel.visible = false
 	_ui_root.add_child(_toast_panel)
@@ -1453,6 +1586,8 @@ func _refresh_legend() -> void:
 func _is_pointer_over_hud(pos: Vector2) -> bool:
 	if _top_panel != null and _top_panel.get_global_rect().has_point(pos):
 		return true
+	if _status_strip != null and _status_strip.visible and _status_strip.get_global_rect().has_point(pos):
+		return true
 	if _bot_panel != null and _bot_panel.get_global_rect().has_point(pos):
 		return true
 	if _right_vbox != null and _right_vbox.get_global_rect().has_point(pos):
@@ -1688,20 +1823,77 @@ func _refresh_hud() -> void:
 	_top_power_label.text = "%.0f/%.0fW(%s) 蓄%d%%%s" % [sim.power_use, sim.power_gen, net_str, bat_pct, brown_tag]
 	_top_power_label.add_theme_color_override("font_color", Color(1.0, 0.42, 0.36) if sim.is_brownout else Color(0.52, 0.92, 1.0))
 
-	_top_temp_label.text = "均%.1f℃" % sim.avg_indoor_temp
+	var peak_tag := "·渡峰" if sim.is_peak_heating_active else ""
+	_top_temp_label.text = "均%.1f℃%s" % [sim.avg_indoor_temp, peak_tag]
 	if sim.avg_indoor_temp < 8.0:
 		_top_temp_label.add_theme_color_override("font_color", Color(0.46, 0.84, 1.0))
+	elif sim.is_peak_heating_active:
+		_top_temp_label.add_theme_color_override("font_color", Color(1.0, 0.84, 0.34))
 	elif sim.avg_indoor_temp > 26.0:
 		_top_temp_label.add_theme_color_override("font_color", Color(1.0, 0.56, 0.34))
 	else:
 		_top_temp_label.add_theme_color_override("font_color", Color(1.0, 0.78, 0.44))
 
-	_top_res_label.text = "材%d 粮%d 热%d 水%d" % [sim.materials, sim.food, sim.hot_meals, int(round(sim.water))]
+	_top_res_label.text = "材%d 粮%d(%d%%) 热%d 水%d" % [
+		sim.materials, sim.food, int(round(sim.min_freshness_pct)), sim.hot_meals, int(round(sim.water))
+	]
 	if sim.faulted_module_count > 0:
 		_top_fault_label.text = "故障%d!" % sim.faulted_module_count
 		_top_fault_label.visible = true
 	else:
 		_top_fault_label.visible = false
+
+	# Refresh Climate / Event / Supply Status Strip (M1-5, M1-6, M1-7)
+	if _status_strip != null and _event_label != null:
+		var ev := sim.get_event_summary()
+		var ev_st := String(ev.get("state", "calm"))
+		if ev_st == "forecast":
+			var fc_name := String(ev.get("name", "极地事件"))
+			var fc_t := int(ceil(float(ev.get("timer", 0.0))))
+			var mit_tag := "（已备防）" if bool(ev.get("mitigated", false)) else ""
+			_event_label.text = "预警：%s %ds后到达%s" % [fc_name, fc_t, mit_tag]
+			_event_label.add_theme_color_override("font_color", Color(1.0, 0.88, 0.40))
+			_event_icon.modulate = Color(1.0, 0.84, 0.32)
+			_status_strip.add_theme_stylebox_override("panel", _make_panel_style(Color(0.16, 0.13, 0.06, 0.94), Color(0.98, 0.78, 0.28, 0.92), 7, 8, 4))
+			_event_action_btn.visible = true
+			if bool(ev.get("mitigated", false)):
+				_event_action_btn.text = "已备防"
+				_event_action_btn.disabled = true
+			else:
+				_event_action_btn.text = "%s[G]-%d材" % [String(ev.get("action_label", "备防")), int(ev.get("action_cost", 7))]
+				_event_action_btn.disabled = false
+		elif ev_st == "active":
+			var ac_name := String(ev.get("name", "极地灾害"))
+			var ac_t := int(ceil(float(ev.get("timer", 0.0))))
+			var mit_tag2 := "（已稳控）" if bool(ev.get("mitigated", false)) else ""
+			_event_label.text = "警报：%s 剩%ds%s" % [ac_name, ac_t, mit_tag2]
+			_event_label.add_theme_color_override("font_color", Color(1.0, 0.54, 0.44) if not bool(ev.get("mitigated", false)) else Color(0.56, 0.94, 0.78))
+			_event_icon.modulate = Color(1.0, 0.38, 0.32)
+			var brd := Color(0.98, 0.34, 0.30, 0.95) if not bool(ev.get("mitigated", false)) else Color(0.40, 0.88, 0.76, 0.88)
+			_status_strip.add_theme_stylebox_override("panel", _make_panel_style(Color(0.20, 0.08, 0.10, 0.94), brd, 7, 8, 4))
+			_event_action_btn.visible = true
+			if bool(ev.get("mitigated", false)):
+				_event_action_btn.text = "已应急稳控"
+				_event_action_btn.disabled = true
+			else:
+				_event_action_btn.text = "%s[G]-%d材" % [String(ev.get("action_label", "应急")), int(ev.get("action_cost", 10))]
+				_event_action_btn.disabled = false
+		else:
+			var next_t := int(ceil(float(ev.get("timer", 0.0))))
+			var night_tag := " · 寒夜热损加剧" if sim.night_cold_severity >= 0.45 else ""
+			_event_label.text = "极地平稳 · 预警 %ds%s" % [next_t, night_tag]
+			_event_label.add_theme_color_override("font_color", Color(0.78, 0.90, 0.98))
+			_event_icon.modulate = Color(0.52, 0.86, 1.0)
+			_status_strip.add_theme_stylebox_override("panel", _make_panel_style(Color(0.06, 0.11, 0.18, 0.90), Color(0.30, 0.56, 0.76, 0.76), 7, 8, 4))
+			_event_action_btn.visible = false
+
+		var mode_short := "智能" if sim.peak_heating_mode == "auto" else ("强增" if sim.peak_heating_mode == "boost" else "节能")
+		_btn_peak_mode.text = "渡峰:%s%s[B]" % [mode_short, "!" if sim.is_peak_heating_active else ""]
+		_btn_cold_storage.button_pressed = sim.cold_storage_enabled
+		_btn_cold_storage.text = "冷储:%s[T]" % ("开" if sim.cold_storage_enabled else "关")
+		var raw_c := int(sim.food_rules.get("cook_raw_cost", 2))
+		var max_m := int(sim.crew_rules.get("max_hot_meals", 12))
+		_btn_quick_cook.disabled = (sim.food < raw_c or sim.hot_meals >= max_m)
 
 	_top_comm_label.text = "通讯%.0f%%·员%d/4" % [sim.comm_repair_pct, sim.alive_crew_count]
 	_comm_progress_bar.value = sim.comm_repair_pct
@@ -1814,8 +2006,21 @@ func _refresh_hud() -> void:
 					lines.append(String(info["module_desc"]))
 			else:
 				lines.append("固定设施 · %s" % String(info["module_desc"]))
+				if mid == "kitchen_hub":
+					var max_m2 := int(sim.crew_rules.get("max_hot_meals", 12))
+					lines.append("生鲜 %d 份（最低保鲜 %d%%）｜ 储温 %.1f℃（腐败 %.2fx）" % [
+						sim.food, int(round(sim.min_freshness_pct)), sim.effective_storage_temp, sim.spoil_rate_mult
+					])
+					lines.append("热餐 %d/%d（+52饱 +18温 +8士）｜ 累计腐败 %d" % [sim.hot_meals, max_m2, sim.total_spoiled_food])
+			if mid == "heater" and sim.is_peak_heating_active and not bool(info["faulted"]):
+				lines.append("渡峰增热激活：产热 +38% / 耗电 +45%（储能协同）")
 		else:
 			lines.append("地块：%s" % String(info["terrain_name"]))
+
+		var b_leak := float(info.get("boundary_leak_mult", 1.0))
+		if b_leak > 1.3 and int(info["terrain"]) == GreenhouseGrid.TERRAIN_FLOOR:
+			var b_tag := "临近气闸门" if bool(info.get("touches_airlock", false)) else ("临近采光窗" if bool(info.get("touches_window", false)) else "临近拐角墙")
+			lines.append("边界散热 %.2fx（%s，寒夜热损加剧）" % [b_leak, b_tag])
 
 		if not String(info["crop_id"]).is_empty():
 			var pct := int(round(float(info["crop_progress"]) * 100.0))
@@ -1865,15 +2070,25 @@ func _refresh_hud() -> void:
 				_inspector_toggle_btn.text = "启用[E]" if not bool(sinfo["enabled"]) else "停机[E]"
 				_inspector_toggle_btn.disabled = not bool(sinfo["toggleable"])
 			_inspector_crop_btn.visible = (smid == "planter")
+			_inspector_kitchen_row.visible = (smid == "kitchen_hub")
+			if smid == "kitchen_hub":
+				var rcost_k := int(sim.food_rules.get("cook_raw_cost", 2))
+				var max_mk := int(sim.crew_rules.get("max_hot_meals", 12))
+				_inspector_cook_btn.text = "烹热餐[K] -%d粮" % rcost_k
+				_inspector_cook_btn.disabled = (sim.food < rcost_k or sim.hot_meals >= max_mk)
+				_inspector_cold_btn.button_pressed = sim.cold_storage_enabled
+				_inspector_cold_btn.text = "冷储:开[T]" if sim.cold_storage_enabled else "冷储:关[T]"
 		else:
 			_inspector_actions_row.visible = false
 			_inspector_crop_btn.visible = false
+			_inspector_kitchen_row.visible = false
 	else:
 		_inspector_title.text = "冰原温室站概览"
-		_inspector_body.text = "点击模块可按 F 检修、E 启停、V 换种；按 J 打开队员分时排班。\n1-6 建造 · X 拆除 · H/L/U/O 四层视图 · Space 暂停"
+		_inspector_body.text = "F 检修 · E 启停 · V 换种 · J 排班 · G 应急 · K 烹餐 · T 冷储 · B 渡峰\n1-6 建造 · X 拆除 · H/L/U/O 四层视图 · Space 暂停"
 		_inspector_status_label.visible = false
 		_inspector_actions_row.visible = false
 		_inspector_crop_btn.visible = false
+		_inspector_kitchen_row.visible = false
 
 	_refresh_hover_card()
 
@@ -1946,6 +2161,25 @@ func get_hud_state() -> Dictionary:
 		"worn_modules": sim.worn_module_count if sim else 0,
 		"total_repairs": sim.total_repairs if sim else 0,
 		"total_cooked": sim.total_cooked_batches if sim else 0,
+		"fresh_lots_count": sim.fresh_lots.size() if sim else 0,
+		"avg_freshness": snappedf(sim.avg_freshness_pct, 0.1) if sim else 100.0,
+		"min_freshness": snappedf(sim.min_freshness_pct, 0.1) if sim else 100.0,
+		"total_spoiled": sim.total_spoiled_food if sim else 0,
+		"cold_storage": sim.cold_storage_enabled if sim else false,
+		"storage_temp": snappedf(sim.effective_storage_temp, 0.1) if sim else 12.0,
+		"spoil_rate_mult": snappedf(sim.spoil_rate_mult, 0.01) if sim else 1.0,
+		"event_state": sim.event_state if sim else "calm",
+		"event_id": sim.current_event_id if sim else "",
+		"event_name": String(sim.get_event_summary().get("name", "")) if sim else "",
+		"event_timer": snappedf(sim.event_timer, 0.1) if sim else 0.0,
+		"event_mitigated": sim.event_mitigated if sim else false,
+		"events_triggered": sim.events_triggered_count if sim else 0,
+		"events_mitigated": sim.events_mitigated_count if sim else 0,
+		"outdoor_temp": snappedf(sim.get_outdoor_temp(), 0.1) if sim else -22.0,
+		"night_cold_severity": snappedf(sim.night_cold_severity, 0.01) if sim else 0.0,
+		"peak_heating_mode": sim.peak_heating_mode if sim else "auto",
+		"peak_heating_active": sim.is_peak_heating_active if sim else false,
+		"heat_loss_index": snappedf(sim.current_heat_loss_index, 0.1) if sim else 0.0,
 		"avg_temp": snappedf(sim.avg_indoor_temp, 0.1) if sim else 0.0,
 		"avg_light": snappedf(sim.avg_indoor_light, 0.1) if sim else 0.0,
 		"avg_humidity": snappedf(sim.avg_indoor_humidity, 0.1) if sim else 0.0,

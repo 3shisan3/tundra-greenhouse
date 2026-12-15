@@ -137,10 +137,11 @@ def main() -> int:
 
                 st_init = get_state(page)
                 assert_check(st_init.get("crew_alive") == 4, f"Initial crew alive == 4 (got {st_init.get('crew_alive')})", results)
-                assert_check(st_init.get("sfx_loaded") == 10, f"10 Kenney SFX streams loaded (got {st_init.get('sfx_loaded')})", results)
+                assert_check(st_init.get("sfx_loaded") == 12, f"12 Kenney SFX streams loaded (got {st_init.get('sfx_loaded')})", results)
                 assert_check(int(st_init.get("crop_count", 0)) >= 6, f">=6 crops loaded (got {st_init.get('crop_count')})", results)
                 assert_check(st_init.get("overlay") == "none", f"Initial overlay == none (got {st_init.get('overlay')})", results)
                 assert_check(len(st_init.get("crew_schedules", [])) == 4, f"4 crew shift schedules exposed (got {len(st_init.get('crew_schedules', []))})", results)
+                assert_check(int(st_init.get("fresh_lots_count", 0)) >= 2, f"Fresh food lots initialized (got {st_init.get('fresh_lots_count')})", results)
 
                 # Capture clean main evidence screenshot
                 page.screenshot(path=str(shot_path))
@@ -368,15 +369,63 @@ def main() -> int:
                     results,
                 )
 
-                # 6. Continuous soak stability test (default 60s)
+                # 5C. M1-6 Cold Storage (T) & Manual Hot-Meal Cooking (K) + M1-7 Peak Heating Synergy (B)
+                st_m6_0 = get_state(page)
+                spoil_before = float(st_m6_0.get("spoil_rate_mult", 1.0))
+                page.keyboard.press("KeyT")
+                page.wait_for_timeout(250)
+                st_m6_1 = get_state(page)
+                assert_check(
+                    st_m6_1.get("cold_storage") is True and float(st_m6_1.get("spoil_rate_mult", 1.0)) < spoil_before,
+                    f"KeyT enables cold storage and slows spoilage ({spoil_before:.2f}x -> {st_m6_1.get('spoil_rate_mult')}x)",
+                    results,
+                )
+
+                food_pre_k = int(st_m6_1.get("food", 0))
+                meals_pre_k = int(st_m6_1.get("hot_meals", 0))
+                page.keyboard.press("KeyK")
+                page.wait_for_timeout(250)
+                st_m6_2 = get_state(page)
+                assert_check(
+                    int(st_m6_2.get("hot_meals", 0)) == meals_pre_k + 1 and int(st_m6_2.get("food", 0)) == food_pre_k - 2,
+                    f"KeyK cooks hot meal (-2 fresh -> +1 hot meal: food {food_pre_k}->{st_m6_2.get('food')}, meals {meals_pre_k}->{st_m6_2.get('hot_meals')})",
+                    results,
+                )
+
+                pwr_pre_b = float(st_m6_2.get("power_use", 0.0))
+                page.keyboard.press("KeyB")  # auto -> boost
+                page.wait_for_timeout(250)
+                st_m7_1 = get_state(page)
+                assert_check(
+                    st_m7_1.get("peak_heating_mode") == "boost" and st_m7_1.get("peak_heating_active") is True and float(st_m7_1.get("power_use", 0.0)) > pwr_pre_b + 2.0,
+                    f"KeyB switches to boost peak heating and raises heater draw ({pwr_pre_b:.1f}W -> {st_m7_1.get('power_use')}W)",
+                    results,
+                )
+                page.keyboard.press("KeyB")  # boost -> eco
+                page.wait_for_timeout(180)
+                page.keyboard.press("KeyB")  # eco -> auto
+                page.wait_for_timeout(200)
+                assert_check(get_state(page).get("peak_heating_mode") == "auto", "KeyB cycles back to auto peak heating mode", results)
+
+                # 6. Continuous soak stability test (default 60s) + M1-5 live periodic event forecast & emergency response
                 if args.soak_sec > 0:
                     st_soak_start = get_state(page)
                     sim_t0 = float(st_soak_start.get("sim_seconds", 0.0))
                     f0 = int(st_soak_start.get("frame", 0))
+                    saw_event_alert = False
+                    mitigated_live = False
                     print(f"Running continuous {args.soak_sec:.0f}s stability soak...")
                     soak_t0 = time.perf_counter()
                     while time.perf_counter() - soak_t0 < args.soak_sec:
                         page.wait_for_timeout(2000)
+                        st_mid = get_state(page)
+                        if st_mid.get("event_state") in ("forecast", "active"):
+                            saw_event_alert = True
+                            if not st_mid.get("event_mitigated"):
+                                page.keyboard.press("KeyG")
+                                page.wait_for_timeout(300)
+                                if get_state(page).get("event_mitigated") is True:
+                                    mitigated_live = True
                         if console_errors or page_errors:
                             break
                     soak_elapsed = time.perf_counter() - soak_t0
@@ -384,8 +433,13 @@ def main() -> int:
                     sim_t1 = float(st_soak_end.get("sim_seconds", 0.0))
                     f1 = int(st_soak_end.get("frame", 0))
                     assert_check(
+                        saw_event_alert and mitigated_live,
+                        f"Periodic hazard forecast/alert triggered during soak and KeyG emergency response mitigated it (state={st_soak_end.get('event_state')}, mitigated={st_soak_end.get('events_mitigated')})",
+                        results,
+                    )
+                    assert_check(
                         sim_t1 > sim_t0 + max(5.0, args.soak_sec * 0.25) and f1 > f0 + 30,
-                        f"Continuous {soak_elapsed:.1f}s soak alive (sim {sim_t0:.1f}s -> {sim_t1:.1f}s, frames +{f1 - f0}, day={st_soak_end.get('day')}, comm={st_soak_end.get('comm_pct')}%)",
+                        f"Continuous {soak_elapsed:.1f}s soak alive (sim {sim_t0:.1f}s -> {sim_t1:.1f}s, frames +{f1 - f0}, day={st_soak_end.get('day')}, comm={st_soak_end.get('comm_pct')}%, crew={st_soak_end.get('crew_alive')}/4)",
                         results,
                     )
 

@@ -5,6 +5,10 @@ const TERRAIN_SNOW := 0
 const TERRAIN_WALL := 1
 const TERRAIN_FLOOR := 2
 
+const WALL_INSULATED := 0
+const WALL_WINDOW := 1
+const WALL_AIRLOCK := 2
+
 var width: int = 22
 var height: int = 14
 var tile_size: int = 64
@@ -12,6 +16,7 @@ var indoor_rect: Rect2i = Rect2i(3, 2, 16, 10)
 
 # Flat arrays: zero per-tile SceneTree nodes
 var terrain: PackedInt32Array = PackedInt32Array()
+var wall_kind: PackedByteArray = PackedByteArray()
 var module_ids: PackedStringArray = PackedStringArray()
 var fixed_flags: PackedByteArray = PackedByteArray()
 var module_durability: PackedFloat32Array = PackedFloat32Array()
@@ -45,6 +50,8 @@ func setup(loader: ConfigLoader) -> void:
 
 	var total := width * height
 	terrain.resize(total)
+	wall_kind.resize(total)
+	wall_kind.fill(WALL_INSULATED)
 	module_ids.resize(total)
 	fixed_flags.resize(total)
 	module_durability.resize(total)
@@ -116,6 +123,22 @@ func setup(loader: ConfigLoader) -> void:
 			var rv := int(r[2])
 			if in_bounds(rx, ry) and terrain[idx(rx, ry)] == TERRAIN_SNOW:
 				decor_rocks[idx(rx, ry)] = rv
+
+	var windows: Array = loader.config.get("wall_windows", [])
+	for wp in windows:
+		if wp is Array and wp.size() >= 2:
+			var wx := int(wp[0])
+			var wy := int(wp[1])
+			if in_bounds(wx, wy) and terrain[idx(wx, wy)] == TERRAIN_WALL:
+				wall_kind[idx(wx, wy)] = WALL_WINDOW
+
+	var airlocks: Array = loader.config.get("wall_airlocks", [])
+	for ap in airlocks:
+		if ap is Array and ap.size() >= 2:
+			var ax := int(ap[0])
+			var ay := int(ap[1])
+			if in_bounds(ax, ay) and terrain[idx(ax, ay)] == TERRAIN_WALL:
+				wall_kind[idx(ax, ay)] = WALL_AIRLOCK
 
 	var fixed_list: Array = loader.config.get("fixed_facilities", [])
 	for f in fixed_list:
@@ -318,6 +341,56 @@ func get_terrain_name(t: int) -> String:
 			return "极地冰原雪地"
 
 
+func get_wall_kind_name(wk: int) -> String:
+	match wk:
+		WALL_WINDOW:
+			return "采光玻璃舷窗（高热损）"
+		WALL_AIRLOCK:
+			return "极地气闸门（极高热损）"
+		_:
+			return "复合隔热舱壁"
+
+
+func get_boundary_exposure(x: int, y: int) -> Dictionary:
+	var touches_wall := false
+	var touches_window := false
+	var touches_airlock := false
+	var wall_count := 0
+	if in_bounds(x, y) and terrain[idx(x, y)] == TERRAIN_FLOOR:
+		for d: Vector2i in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:
+			var nx: int = x + d.x
+			var ny: int = y + d.y
+			if not in_bounds(nx, ny):
+				continue
+			var ni := idx(nx, ny)
+			if terrain[ni] == TERRAIN_WALL:
+				touches_wall = true
+				wall_count += 1
+				if wall_kind[ni] == WALL_WINDOW:
+					touches_window = true
+				elif wall_kind[ni] == WALL_AIRLOCK:
+					touches_airlock = true
+	var thermal_cfg: Dictionary = config_loader.config.get("thermal", {}) if config_loader else {}
+	var win_mult := float(thermal_cfg.get("window_leak_mult", 2.25))
+	var air_mult := float(thermal_cfg.get("airlock_leak_mult", 2.65))
+	var leak_mult := 1.0
+	if touches_airlock:
+		leak_mult = air_mult
+	elif touches_window:
+		leak_mult = win_mult
+	elif wall_count >= 2:
+		leak_mult = 1.45 # Corner tile loses heat on two sides
+	elif touches_wall:
+		leak_mult = 1.15
+	return {
+		"touches_wall": touches_wall,
+		"touches_window": touches_window,
+		"touches_airlock": touches_airlock,
+		"wall_count": wall_count,
+		"leak_mult": leak_mult,
+	}
+
+
 func get_cell_summary(x: int, y: int) -> Dictionary:
 	if not in_bounds(x, y):
 		return {}
@@ -326,11 +399,17 @@ func get_cell_summary(x: int, y: int) -> Dictionary:
 	var mod := config_loader.get_module(mid) if not mid.is_empty() else {}
 	var cid := crop_ids[i]
 	var crop := config_loader.get_crop(cid) if not cid.is_empty() else {}
+	var t_name := get_wall_kind_name(wall_kind[i]) if terrain[i] == TERRAIN_WALL else get_terrain_name(terrain[i])
+	var exp := get_boundary_exposure(x, y)
 	return {
 		"x": x,
 		"y": y,
 		"terrain": terrain[i],
-		"terrain_name": get_terrain_name(terrain[i]),
+		"terrain_name": t_name,
+		"wall_kind": wall_kind[i],
+		"boundary_leak_mult": float(exp["leak_mult"]),
+		"touches_window": bool(exp["touches_window"]),
+		"touches_airlock": bool(exp["touches_airlock"]),
 		"module_id": mid,
 		"module_name": String(mod.get("name", "空位")),
 		"module_desc": String(mod.get("desc", "")),

@@ -42,6 +42,8 @@ func setup(simulation: GreenhouseSimulation) -> void:
 		sim.harvest_happened.connect(_on_harvest_happened)
 		sim.module_faulted.connect(_on_module_faulted)
 		sim.module_repaired.connect(_on_module_repaired)
+		sim.meal_cooked.connect(_on_meal_cooked)
+		sim.food_spoiled.connect(_on_food_spoiled)
 	queue_redraw()
 
 
@@ -76,6 +78,8 @@ func _load_textures() -> void:
 		"ico_warning": "res://assets/icons/ico_warning.png",
 		"ico_pause": "res://assets/icons/ico_pause.png",
 		"ico_wrench": "res://assets/icons/ico_wrench.png",
+		"ico_door": "res://assets/icons/ico_door.png",
+		"ico_alert": "res://assets/icons/ico_alert.png",
 	}
 	for k in paths:
 		if ResourceLoader.exists(paths[k]):
@@ -185,6 +189,38 @@ func _on_module_repaired(cell: Vector2i, module_name: String) -> void:
 	})
 
 
+func _on_meal_cooked(hot_meals_total: int, raw_used: int) -> void:
+	if sim == null:
+		return
+	var kc := sim._find_first_module_cell("kitchen_hub")
+	if kc.x < 0:
+		return
+	var pos := sim.grid.cell_to_world_center(kc.x, kc.y) + Vector2(0, -22)
+	_floating_texts.append({
+		"pos": pos,
+		"text": "热餐 +1（-%d生鲜 · 共%d）" % [raw_used, hot_meals_total],
+		"color": Color(1.0, 0.84, 0.42),
+		"life": 1.9,
+		"max_life": 1.9,
+	})
+
+
+func _on_food_spoiled(crop_name: String, amount: int) -> void:
+	if sim == null:
+		return
+	var kc := sim._find_first_module_cell("kitchen_hub")
+	if kc.x < 0:
+		return
+	var pos := sim.grid.cell_to_world_center(kc.x, kc.y) + Vector2(0, -26)
+	_floating_texts.append({
+		"pos": pos,
+		"text": "腐败：%s -%d" % [crop_name, amount],
+		"color": Color(1.0, 0.45, 0.36),
+		"life": 2.3,
+		"max_life": 2.3,
+	})
+
+
 func _process(delta: float) -> void:
 	_anim_time += delta
 	if sim != null:
@@ -213,18 +249,24 @@ func _update_snow(delta: float) -> void:
 		float(g.indoor_rect.size.x * g.tile_size),
 		float(g.indoor_rect.size.y * g.tile_size)
 	)
-	var step_dt := delta * (0.2 if sim.speed_scale <= 0.01 else 1.0)
+	var is_storm := (sim.event_state == "active" and sim.current_event_id == "polar_storm")
+	var storm_mult := (1.65 if sim.event_mitigated else 2.85) if is_storm else (1.0 + 0.35 * sim.night_cold_severity)
+	var step_dt := delta * (0.2 if sim.speed_scale <= 0.01 else storm_mult)
 	for i in range(SNOW_COUNT):
-		var p := _snow_positions[i] + _snow_vels[i] * step_dt
+		var vel := _snow_vels[i]
+		if is_storm:
+			vel = Vector2(vel.x * 1.35, vel.y * 0.85)
+		var p := _snow_positions[i] + vel * step_dt
 		if p.x < 0.0:
 			p.x += map_w
 		if p.y > map_h:
 			p.y -= map_h
 		_snow_positions[i] = p
-		var sc := _snow_scales[i]
-		var alpha := 0.10 if indoor_px.has_point(p) else 0.62
+		var sc := _snow_scales[i] * (1.28 if is_storm else 1.0)
+		var alpha := 0.14 if indoor_px.has_point(p) else (0.86 if is_storm else 0.62)
 		mm.set_instance_transform_2d(i, Transform2D(0.0, Vector2(sc, sc), 0.0, p))
-		mm.set_instance_color(i, Color(0.86, 0.95, 1.0, alpha))
+		var snow_col := Color(0.76, 0.92, 1.0, alpha) if is_storm else Color(0.86, 0.95, 1.0, alpha)
+		mm.set_instance_color(i, snow_col)
 
 
 func _draw() -> void:
@@ -254,7 +296,23 @@ func _draw() -> void:
 					draw_texture_rect(_rock_textures[rv], rrect, false, snow_tint)
 			elif t == GreenhouseGrid.TERRAIN_WALL:
 				var wtex: Texture2D = _textures["wall_a"] if (y == g.indoor_rect.position.y - 1 or y == g.indoor_rect.end.y) else _textures["wall_b"]
-				draw_texture_rect(wtex, rect, false, Color(0.68, 0.78, 0.88, 1.0))
+				var wk := g.wall_kind[i]
+				if wk == GreenhouseGrid.WALL_WINDOW:
+					draw_texture_rect(wtex, rect, false, Color(0.56, 0.78, 0.96, 1.0))
+					var glass_r := rect.grow(-8.0)
+					var frost_mix := clampf(sim.night_cold_severity * 0.55 + (0.35 if sim.event_state == "active" and sim.current_event_id == "polar_storm" else 0.0), 0.0, 0.85)
+					draw_rect(glass_r, Color(0.42, 0.80, 0.98, 0.45 + frost_mix * 0.28), true)
+					draw_rect(glass_r, Color(0.76, 0.94, 1.0, 0.86), false, 2.0)
+					draw_line(glass_r.position + Vector2(4, glass_r.size.y * 0.5), glass_r.position + Vector2(glass_r.size.x - 4, glass_r.size.y * 0.5), Color(0.82, 0.96, 1.0, 0.55), 1.5)
+				elif wk == GreenhouseGrid.WALL_AIRLOCK:
+					draw_texture_rect(wtex, rect, false, Color(0.62, 0.70, 0.82, 1.0))
+					draw_rect(rect.grow(-5.0), Color(0.18, 0.30, 0.44, 0.72), true)
+					draw_rect(rect.grow(-5.0), Color(0.95, 0.76, 0.34, 0.88), false, 2.0)
+					var dtex: Texture2D = _textures.get("ico_door", null)
+					if dtex != null:
+						draw_texture_rect(dtex, rect.grow(-14.0), false, Color(0.86, 0.96, 1.0, 0.95))
+				else:
+					draw_texture_rect(wtex, rect, false, Color(0.68, 0.78, 0.88, 1.0))
 			else:
 				var ftex: Texture2D = _textures["floor_a"] if ((x + y) % 2 == 0) else _textures["floor_b"]
 				var ftint: Color = floor_tint_a if ((x + y) % 2 == 0) else floor_tint_b
@@ -302,10 +360,19 @@ func _draw() -> void:
 			var mid := g.module_ids[i]
 			var center := g.cell_to_world_center(x, y)
 			if mid == "heater" or mid == "reactor":
-				var pulse := 0.88 + 0.12 * sin(_anim_time * 3.0 + float(i))
-				var rad := ts * (1.8 if mid == "heater" else 1.55)
-				var alpha := 0.18 if overlay_mode == OVERLAY_THERMAL else 0.13
-				draw_circle(center, rad, Color(1.0, 0.55, 0.18, alpha * sim.power_efficiency * pulse))
+				var pulse := 0.88 + 0.12 * sin(_anim_time * (5.2 if (mid == "heater" and sim.is_peak_heating_active) else 3.0) + float(i))
+				var rad := ts * (2.15 if (mid == "heater" and sim.is_peak_heating_active) else (1.8 if mid == "heater" else 1.55))
+				var alpha := 0.24 if (mid == "heater" and sim.is_peak_heating_active) else (0.18 if overlay_mode == OVERLAY_THERMAL else 0.13)
+				var hcol := Color(1.0, 0.68, 0.22, alpha * sim.power_efficiency * pulse) if (mid == "heater" and sim.is_peak_heating_active) else Color(1.0, 0.55, 0.18, alpha * sim.power_efficiency * pulse)
+				draw_circle(center, rad, hcol)
+				if mid == "heater" and sim.is_peak_heating_active:
+					draw_arc(center, ts * 0.56, 0.0, TAU, 28, Color(1.0, 0.82, 0.30, 0.75 * pulse), 2.0)
+				if mid == "reactor" and sim.event_state == "active" and sim.current_event_id == "power_overload":
+					var epulse := 0.55 + 0.45 * sin(_anim_time * 9.0)
+					draw_arc(center, ts * 0.72, 0.0, TAU, 32, Color(1.0, 0.36, 0.26, epulse), 2.6)
+			elif mid == "kitchen_hub" and sim.cold_storage_enabled:
+				draw_circle(center, ts * 0.62, Color(0.32, 0.84, 1.0, 0.18))
+				draw_arc(center, ts * 0.52, 0.0, TAU, 28, Color(0.42, 0.90, 1.0, 0.65), 1.8)
 			elif mid == "grow_lamp":
 				var rad := ts * 1.45
 				var alpha := 0.24 if overlay_mode == OVERLAY_LIGHT else 0.14

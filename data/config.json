@@ -28,9 +28,36 @@
     "diffusion_rate": 0.16,
     "outdoor_leak_rate": 0.018,
     "wall_leak_rate": 0.025,
+    "window_leak_mult": 2.25,
+    "airlock_leak_mult": 2.65,
+    "night_temp_drop": 10.0,
+    "night_leak_bonus": 0.50,
+    "peak_heater_heat_mult": 1.38,
+    "peak_heater_power_mult": 1.45,
+    "peak_auto_temp_threshold": -30.0,
+    "peak_min_battery_ratio": 0.18,
     "base_indoor_temp": 12.0,
-    "min_temp": -45.0,
+    "min_temp": -60.0,
     "max_temp": 42.0
+  },
+  "wall_windows": [
+    [7, 1], [8, 1], [13, 1], [14, 1],
+    [7, 12], [8, 12], [13, 12], [14, 12]
+  ],
+  "wall_airlocks": [
+    [2, 6], [19, 6]
+  ],
+  "food_rules": {
+    "cook_raw_cost": 2,
+    "hot_meal_hunger_gain": 52.0,
+    "hot_meal_warmth_gain": 18.0,
+    "hot_meal_morale_gain": 8.0,
+    "raw_food_hunger_gain": 36.0,
+    "raw_food_warmth_gain": 2.0,
+    "raw_food_morale_gain": 0.0,
+    "cold_storage_power_use": 2.0,
+    "cold_storage_temp_offset": -10.0,
+    "hot_meal_shelf_life_days": 3.5
   },
   "crew_rules": {
     "start_hunger": 84.0,

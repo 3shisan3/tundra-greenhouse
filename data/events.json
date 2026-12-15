@@ -1,0 +1,63 @@
+{
+  "cycle_cooldown_sec": 36.0,
+  "first_forecast_sec": 34.0,
+  "events": [
+    {
+      "id": "polar_storm",
+      "name": "极地寒潮风暴",
+      "category": "weather",
+      "forecast_sec": 18.0,
+      "duration_sec": 24.0,
+      "outdoor_temp_delta": -14.0,
+      "wall_leak_mult": 1.60,
+      "wear_mult": 1.35,
+      "power_use_mult": 1.0,
+      "power_gen_delta": 0.0,
+      "fault_count_on_start": 0,
+      "emergency_cost": 10,
+      "prepare_cost": 7,
+      "emergency_label": "紧急封舱保温",
+      "prepare_label": "提前加固防风",
+      "forecast_desc": "强寒流逼近，室外将骤降 14℃ 且门窗边界散热加剧，建议提前加固或开启渡峰增热",
+      "active_desc": "暴雪狂风肆虐！边界热损耗 +60%，设备磨损加快，可消耗建材应急封舱减损"
+    },
+    {
+      "id": "power_overload",
+      "name": "电网过载波动",
+      "category": "power",
+      "forecast_sec": 18.0,
+      "duration_sec": 22.0,
+      "outdoor_temp_delta": 0.0,
+      "wall_leak_mult": 1.0,
+      "wear_mult": 2.10,
+      "power_use_mult": 1.35,
+      "power_gen_delta": -10.0,
+      "fault_count_on_start": 0,
+      "emergency_cost": 8,
+      "prepare_cost": 6,
+      "emergency_label": "紧急分流稳压",
+      "prepare_label": "预切备用稳压",
+      "forecast_desc": "磁暴扰动主母线，预计发电下降 10W、耗电飙升 35% 并加速设备磨损",
+      "active_desc": "电网过载波动！发电骤降且用电负载飙升，可紧急分流稳压或按 E 停用非关键模块"
+    },
+    {
+      "id": "equipment_surge",
+      "name": "低温静电故障潮",
+      "category": "equipment",
+      "forecast_sec": 18.0,
+      "duration_sec": 20.0,
+      "outdoor_temp_delta": -4.0,
+      "wall_leak_mult": 1.15,
+      "wear_mult": 2.45,
+      "power_use_mult": 1.08,
+      "power_gen_delta": 0.0,
+      "fault_count_on_start": 1,
+      "emergency_cost": 12,
+      "prepare_cost": 9,
+      "emergency_label": "全站紧急抢修",
+      "prepare_label": "提前除霜维护",
+      "forecast_desc": "极地静电与霜冻正侵蚀站内管路，触发时将导致设备故障与高倍磨损",
+      "active_desc": "设备故障潮爆发！站内模块加速老化并跳停，可一键应急抢修或派维修班处置"
+    }
+  ]
+}

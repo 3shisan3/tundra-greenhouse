@@ -8,6 +8,11 @@ signal toast_message(text: String, is_error: bool)
 signal outcome_changed(outcome: String, reason: String)
 signal module_faulted(cell: Vector2i, module_name: String, fault_label: String)
 signal module_repaired(cell: Vector2i, module_name: String)
+signal event_forecasted(event_id: String, title: String, countdown_sec: float)
+signal event_started(event_id: String, title: String, desc: String)
+signal event_resolved(event_id: String, title: String, mitigated: bool)
+signal food_spoiled(crop_name: String, amount: int)
+signal meal_cooked(hot_meals_total: int, raw_used: int)
 
 const DUTY_ORDER: Array[String] = ["farm", "cook", "repair", "comm", "rest"]
 const DUTY_NAMES := {
@@ -16,6 +21,12 @@ const DUTY_NAMES := {
 	"repair": "维修",
 	"comm": "通讯",
 	"rest": "休整",
+}
+const PEAK_MODE_ORDER: Array[String] = ["auto", "boost", "eco"]
+const PEAK_MODE_NAMES := {
+	"auto": "智能渡峰",
+	"boost": "强制增热",
+	"eco": "节能保温",
 }
 
 var config_loader: ConfigLoader
@@ -47,17 +58,49 @@ var speed_scale: float = 1.0
 var total_sim_seconds: float = 0.0
 var slots: Array[Dictionary] = []
 
-# Thermal parameters
+# Thermal parameters & M1-7 night/boundary/peak synergy
 var thermal_timer: float = 0.0
 var thermal_interval: float = 0.25
 var diffusion_rate: float = 0.16
 var outdoor_leak_rate: float = 0.018
 var wall_leak_rate: float = 0.025
-var min_temp: float = -45.0
+var night_temp_drop: float = 10.0
+var night_leak_bonus: float = 0.65
+var peak_heater_heat_mult: float = 1.38
+var peak_heater_power_mult: float = 1.45
+var peak_auto_temp_threshold: float = -30.0
+var peak_min_battery_ratio: float = 0.18
+var peak_heating_mode: String = "auto" # "auto", "boost", "eco"
+var is_peak_heating_active: bool = false
+var night_cold_severity: float = 0.0
+var current_heat_loss_index: float = 0.0
+var min_temp: float = -60.0
 var max_temp: float = 42.0
 
-# Crew rules
+# Crew & food rules
 var crew_rules: Dictionary = {}
+var food_rules: Dictionary = {}
+
+# M1-6 Fresh produce lots, spoilage & cold storage
+var fresh_lots: Array[Dictionary] = []
+var cold_storage_enabled: bool = false
+var effective_storage_temp: float = 12.0
+var spoil_rate_mult: float = 1.0
+var avg_freshness_pct: float = 100.0
+var min_freshness_pct: float = 100.0
+var total_spoiled_food: int = 0
+var hot_meal_freshness: float = 100.0
+
+# M1-5 Periodic hazard event system
+var event_state: String = "calm" # "calm", "forecast", "active"
+var current_event_id: String = ""
+var current_event_def: Dictionary = {}
+var event_timer: float = 34.0
+var event_mitigated: bool = false
+var event_cycle_index: int = 0
+var events_triggered_count: int = 0
+var events_mitigated_count: int = 0
+var _event_cycle_cooldown: float = 36.0
 
 # Telemetry & outcome
 var avg_indoor_temp: float = 12.0
@@ -122,10 +165,46 @@ func reset() -> void:
 	diffusion_rate = float(thermal_cfg.get("diffusion_rate", 0.16))
 	outdoor_leak_rate = float(thermal_cfg.get("outdoor_leak_rate", 0.018))
 	wall_leak_rate = float(thermal_cfg.get("wall_leak_rate", 0.025))
-	min_temp = float(thermal_cfg.get("min_temp", -45.0))
+	night_temp_drop = float(thermal_cfg.get("night_temp_drop", 10.0))
+	night_leak_bonus = float(thermal_cfg.get("night_leak_bonus", 0.65))
+	peak_heater_heat_mult = float(thermal_cfg.get("peak_heater_heat_mult", 1.38))
+	peak_heater_power_mult = float(thermal_cfg.get("peak_heater_power_mult", 1.45))
+	peak_auto_temp_threshold = float(thermal_cfg.get("peak_auto_temp_threshold", -30.0))
+	peak_min_battery_ratio = float(thermal_cfg.get("peak_min_battery_ratio", 0.18))
+	peak_heating_mode = "auto"
+	is_peak_heating_active = false
+	night_cold_severity = 0.0
+	current_heat_loss_index = 0.0
+	min_temp = float(thermal_cfg.get("min_temp", -60.0))
 	max_temp = float(thermal_cfg.get("max_temp", 42.0))
 
 	crew_rules = config_loader.config.get("crew_rules", {})
+	food_rules = config_loader.config.get("food_rules", {})
+
+	# M1-6 Fresh lots initialization (matches starting_resources.food exactly)
+	fresh_lots.clear()
+	cold_storage_enabled = false
+	total_spoiled_food = 0
+	hot_meal_freshness = 100.0
+	var start_food_total := int(start_res.get("food", 24))
+	var potato_part := int(round(float(start_food_total) * 0.58))
+	var sprout_part := maxi(0, start_food_total - potato_part)
+	if potato_part > 0:
+		add_fresh_food("tundra_potato", potato_part)
+	if sprout_part > 0:
+		add_fresh_food("frost_sprout", sprout_part)
+
+	# M1-5 Event system reset
+	var ev_cfg: Dictionary = config_loader.events_config
+	_event_cycle_cooldown = float(ev_cfg.get("cycle_cooldown_sec", 36.0))
+	event_state = "calm"
+	current_event_id = ""
+	current_event_def = {}
+	event_timer = float(ev_cfg.get("first_forecast_sec", 34.0))
+	event_mitigated = false
+	event_cycle_index = 0
+	events_triggered_count = 0
+	events_mitigated_count = 0
 
 	day = 1
 	slot_index = 0
@@ -147,12 +226,14 @@ func reset() -> void:
 		selected_crop_id = config_loader.crop_order[0]
 
 	_init_crew_agents()
+	_update_peak_heating_state()
 	_recompute_power_and_capacity()
 	_recompute_light_and_humidity()
 	for _k in range(10):
 		_step_thermal(thermal_interval)
 		_step_humidity(thermal_interval)
 		_step_co2(thermal_interval)
+	_update_storage_spoil_telemetry()
 	_update_telemetry()
 	outcome_changed.emit(game_outcome, outcome_reason)
 	state_changed.emit()
@@ -288,14 +369,484 @@ func get_current_slot() -> Dictionary:
 	return slots[slot_index % slots.size()]
 
 
-func get_outdoor_temp() -> float:
-	return float(get_current_slot().get("outdoor_temp", -22.0))
-
-
 func get_slot_progress() -> float:
 	if slot_duration <= 0.0:
 		return 0.0
 	return clampf(slot_elapsed / slot_duration, 0.0, 1.0)
+
+
+func get_night_cold_factor() -> float:
+	var cur := slot_index % maxi(slots.size(), 1)
+	var p := get_slot_progress()
+	match cur:
+		0: # dawn: residual night chill fades away
+			return lerpf(0.32, 0.0, p)
+		1: # day: warmest period
+			return 0.0
+		2: # dusk: temperature starts plunging
+			return lerpf(0.0, 0.45, p)
+		_: # night: deep polar plunge peaking mid-night
+			return 0.45 + 0.55 * sin(p * PI)
+
+
+func get_outdoor_temp() -> float:
+	var base := float(get_current_slot().get("outdoor_temp", -22.0))
+	var night_factor := get_night_cold_factor()
+	var day_extra := minf(4.0, float(maxi(day - 1, 0)) * 0.25)
+	var plunge := (night_temp_drop + day_extra) * night_factor
+	var ev_delta := get_event_outdoor_temp_delta()
+	return clampf(base - plunge + ev_delta, min_temp, 0.0)
+
+
+func get_peak_mode_label(mode: String = "") -> String:
+	var m := peak_heating_mode if mode.is_empty() else mode
+	return String(PEAK_MODE_NAMES.get(m, m))
+
+
+func set_peak_heating_mode(mode: String) -> String:
+	if not (mode in PEAK_MODE_ORDER):
+		return peak_heating_mode
+	peak_heating_mode = mode
+	_update_peak_heating_state()
+	_recompute_power_and_capacity()
+	state_changed.emit()
+	return peak_heating_mode
+
+
+func cycle_peak_heating_mode() -> String:
+	var pos := PEAK_MODE_ORDER.find(peak_heating_mode)
+	var nxt := PEAK_MODE_ORDER[(pos + 1) % PEAK_MODE_ORDER.size()]
+	set_peak_heating_mode(nxt)
+	toast_message.emit("供暖策略切换为：%s" % get_peak_mode_label(nxt), false)
+	return nxt
+
+
+func _update_peak_heating_state() -> void:
+	night_cold_severity = get_night_cold_factor()
+	var bat_ratio := battery_charge / maxf(battery_capacity, 1.0)
+	var outdoor := get_outdoor_temp()
+	if peak_heating_mode == "eco":
+		is_peak_heating_active = false
+	elif peak_heating_mode == "boost":
+		is_peak_heating_active = (battery_charge > 1.0) or (power_gen > power_use)
+	else:
+		# auto: activate when outdoor plunges below threshold and battery has reserve
+		var min_ratio := (peak_min_battery_ratio * 0.55) if is_peak_heating_active else peak_min_battery_ratio
+		var cold_trigger := (outdoor <= peak_auto_temp_threshold) or (event_state == "active" and current_event_id == "polar_storm")
+		is_peak_heating_active = cold_trigger and (bat_ratio >= min_ratio)
+
+
+# --- M1-5 Periodic Hazard Event System ---
+
+func get_event_outdoor_temp_delta() -> float:
+	if event_state != "active" or current_event_def.is_empty():
+		return 0.0
+	var d := float(current_event_def.get("outdoor_temp_delta", 0.0))
+	return d * (0.40 if event_mitigated else 1.0)
+
+
+func get_event_wall_leak_mult() -> float:
+	if event_state != "active" or current_event_def.is_empty():
+		return 1.0
+	var m := float(current_event_def.get("wall_leak_mult", 1.0))
+	return lerpf(m, 1.0, 0.62) if event_mitigated else m
+
+
+func get_event_wear_mult() -> float:
+	if event_state != "active" or current_event_def.is_empty():
+		return 1.0
+	var m := float(current_event_def.get("wear_mult", 1.0))
+	return lerpf(m, 1.0, 0.65) if event_mitigated else m
+
+
+func get_event_power_use_mult() -> float:
+	if event_state != "active" or current_event_def.is_empty():
+		return 1.0
+	var m := float(current_event_def.get("power_use_mult", 1.0))
+	return lerpf(m, 1.0, 0.72) if event_mitigated else m
+
+
+func get_event_power_gen_delta() -> float:
+	if event_state != "active" or current_event_def.is_empty():
+		return 0.0
+	var d := float(current_event_def.get("power_gen_delta", 0.0))
+	return d * (0.28 if event_mitigated else 1.0)
+
+
+func trigger_event_forecast(event_id: String, lead_sec: float = -1.0) -> Dictionary:
+	var ev := config_loader.get_event(event_id)
+	if ev.is_empty():
+		return {"ok": false, "reason": "未知事件类型"}
+	event_state = "forecast"
+	current_event_id = event_id
+	current_event_def = ev
+	event_timer = float(ev.get("forecast_sec", 18.0)) if lead_sec < 0.0 else maxf(1.0, lead_sec)
+	event_mitigated = false
+	var title := String(ev.get("name", event_id))
+	event_forecasted.emit(event_id, title, event_timer)
+	toast_message.emit("预警：%s 将在 %.0f 秒后到达！可按 G 提前备防" % [title, event_timer], true)
+	state_changed.emit()
+	return {"ok": true, "event_id": event_id, "title": title, "countdown": event_timer}
+
+
+func trigger_event_now(event_id: String) -> Dictionary:
+	var ev := config_loader.get_event(event_id)
+	if ev.is_empty():
+		return {"ok": false, "reason": "未知事件类型"}
+	current_event_id = event_id
+	current_event_def = ev
+	event_mitigated = false
+	_activate_current_event()
+	return {"ok": true, "event_id": event_id, "state": event_state, "duration": event_timer}
+
+
+func _activate_current_event() -> void:
+	if current_event_def.is_empty():
+		return
+	event_state = "active"
+	var base_dur := float(current_event_def.get("duration_sec", 22.0))
+	event_timer = base_dur * (0.65 if event_mitigated else 1.0)
+	events_triggered_count += 1
+	var title := String(current_event_def.get("name", current_event_id))
+	var desc := String(current_event_def.get("active_desc", ""))
+	var fault_n := int(current_event_def.get("fault_count_on_start", 0))
+	if not event_mitigated and fault_n > 0:
+		_fault_operational_modules_for_event(fault_n)
+	_field_dirty = true
+	_update_peak_heating_state()
+	_recompute_power_and_capacity()
+	_recompute_light_and_humidity()
+	_update_telemetry()
+	event_started.emit(current_event_id, title, desc)
+	if event_mitigated:
+		toast_message.emit("%s 抵达（提前备防已大幅减轻冲击）" % title, false)
+	else:
+		toast_message.emit("警报：%s 爆发！按 G 应急处置或抢修故障" % title, true)
+	state_changed.emit()
+
+
+func _fault_operational_modules_for_event(count: int) -> int:
+	var candidates: Array[Vector2i] = []
+	for y in range(grid.height):
+		for x in range(grid.width):
+			var i := grid.idx(x, y)
+			if not grid.module_ids[i].is_empty() and grid.fixed_flags[i] == 0 and grid.module_faulted[i] == 0:
+				candidates.append(Vector2i(x, y))
+	if candidates.is_empty():
+		return 0
+	var faulted := 0
+	var seed_idx := absi(day * 17 + events_triggered_count * 13 + slot_index * 7)
+	for k in range(mini(count, candidates.size())):
+		var pick := (seed_idx + k * 3) % candidates.size()
+		var c: Vector2i = candidates[pick]
+		candidates.remove_at(pick)
+		var res := trigger_module_fault(c.x, c.y)
+		if bool(res.get("ok", false)):
+			faulted += 1
+	return faulted
+
+
+func try_emergency_response() -> Dictionary:
+	if game_outcome != "playing":
+		return {"ok": false, "reason": "本局已结束"}
+	if event_state == "calm" or current_event_def.is_empty():
+		return {"ok": false, "reason": "当前无预警或灾害事件"}
+	if event_mitigated:
+		return {"ok": false, "reason": "本轮事件已完成应急处置"}
+	var is_forecast := (event_state == "forecast")
+	var cost := int(current_event_def.get("prepare_cost", 7)) if is_forecast else int(current_event_def.get("emergency_cost", 10))
+	var act_label := String(current_event_def.get("prepare_label", "提前备防")) if is_forecast else String(current_event_def.get("emergency_label", "应急处置"))
+	if materials < cost:
+		var msg := "%s建材不足（需要 %d）" % [act_label, cost]
+		toast_message.emit(msg, true)
+		return {"ok": false, "reason": msg}
+
+	materials -= cost
+	maintenance_materials_spent += cost
+	event_mitigated = true
+	events_mitigated_count += 1
+
+	var repaired_n := 0
+	if not is_forecast:
+		if current_event_id == "polar_storm":
+			event_timer = maxf(3.0, event_timer * 0.65)
+			for i in range(grid.width * grid.height):
+				if grid.terrain[i] == GreenhouseGrid.TERRAIN_FLOOR:
+					grid.temperature[i] = minf(max_temp, grid.temperature[i] + 3.0)
+		elif current_event_id == "power_overload":
+			event_timer = maxf(3.0, event_timer * 0.70)
+			battery_charge = minf(battery_capacity, battery_charge + 12.0)
+		elif current_event_id == "equipment_surge":
+			event_timer = maxf(3.0, event_timer * 0.70)
+			for y in range(grid.height):
+				for x in range(grid.width):
+					var idx_m := grid.idx(x, y)
+					if not grid.module_ids[idx_m].is_empty() and grid.module_faulted[idx_m] == 1:
+						grid.module_faulted[idx_m] = 0
+						grid.module_durability[idx_m] = maxf(grid.module_durability[idx_m], 85.0)
+						repaired_n += 1
+						total_repairs += 1
+						var mname := String(config_loader.get_module(grid.module_ids[idx_m]).get("name", grid.module_ids[idx_m]))
+						module_repaired.emit(Vector2i(x, y), mname)
+
+	_field_dirty = true
+	_update_peak_heating_state()
+	_recompute_power_and_capacity()
+	_recompute_light_and_humidity()
+	_update_telemetry()
+	var ev_name := String(current_event_def.get("name", current_event_id))
+	var extra := "，抢修 %d 台设备" % repaired_n if repaired_n > 0 else ""
+	toast_message.emit("已执行「%s」（-%d 建材）：%s 影响已大幅压制%s" % [act_label, cost, ev_name, extra], false)
+	state_changed.emit()
+	return {"ok": true, "cost": cost, "label": act_label, "mitigated": true, "repaired": repaired_n}
+
+
+func get_event_summary() -> Dictionary:
+	if event_state == "calm" or current_event_def.is_empty():
+		return {
+			"state": "calm",
+			"id": "",
+			"name": "极地平稳期",
+			"timer": snappedf(maxf(0.0, event_timer), 0.1),
+			"mitigated": false,
+			"action_label": "",
+			"action_cost": 0,
+			"desc": "气象与电网平稳，下一轮预警倒计时中",
+		}
+	var is_fc := (event_state == "forecast")
+	return {
+		"state": event_state,
+		"id": current_event_id,
+		"name": String(current_event_def.get("name", current_event_id)),
+		"timer": snappedf(maxf(0.0, event_timer), 0.1),
+		"mitigated": event_mitigated,
+		"action_label": String(current_event_def.get("prepare_label", "提前备防")) if is_fc else String(current_event_def.get("emergency_label", "应急处置")),
+		"action_cost": int(current_event_def.get("prepare_cost", 7)) if is_fc else int(current_event_def.get("emergency_cost", 10)),
+		"desc": String(current_event_def.get("forecast_desc", "")) if is_fc else String(current_event_def.get("active_desc", "")),
+	}
+
+
+func _step_events(dt: float) -> void:
+	if config_loader.event_order.is_empty():
+		return
+	event_timer -= dt
+	if event_state == "calm":
+		if event_timer <= 0.0:
+			var eid := config_loader.event_order[event_cycle_index % config_loader.event_order.size()]
+			event_cycle_index += 1
+			trigger_event_forecast(eid)
+	elif event_state == "forecast":
+		if event_timer <= 0.0:
+			_activate_current_event()
+	elif event_state == "active":
+		if event_timer <= 0.0:
+			var old_id := current_event_id
+			var old_name := String(current_event_def.get("name", old_id))
+			var was_mit := event_mitigated
+			event_state = "calm"
+			current_event_id = ""
+			current_event_def = {}
+			event_mitigated = false
+			event_timer = _event_cycle_cooldown
+			_field_dirty = true
+			_update_peak_heating_state()
+			_recompute_power_and_capacity()
+			event_resolved.emit(old_id, old_name, was_mit)
+			toast_message.emit("%s 已平息，温室站恢复平稳运行" % old_name, false)
+
+
+# --- M1-6 Fresh Produce Shelf Life, Cold-Storage & Hot Meal Cooking ---
+
+func _sync_food_from_lots() -> void:
+	var total := 0
+	var weighted_fresh := 0.0
+	var min_f := 100.0
+	for lot in fresh_lots:
+		var amt := int(lot.get("amount", 0))
+		if amt <= 0:
+			continue
+		var fr := clampf(float(lot.get("freshness", 100.0)), 0.0, 100.0)
+		total += amt
+		weighted_fresh += fr * float(amt)
+		if fr < min_f:
+			min_f = fr
+	food = total
+	if total > 0:
+		avg_freshness_pct = weighted_fresh / float(total)
+		min_freshness_pct = min_f
+	else:
+		avg_freshness_pct = 100.0
+		min_freshness_pct = 100.0
+
+
+func _reconcile_external_food_change() -> void:
+	var lot_sum := 0
+	for lot in fresh_lots:
+		lot_sum += int(lot.get("amount", 0))
+	if lot_sum == food:
+		return
+	if food > lot_sum:
+		add_fresh_food("tundra_potato", food - lot_sum)
+	elif food < lot_sum:
+		var diff := lot_sum - maxi(0, food)
+		consume_fresh_food(diff)
+
+
+func add_fresh_food(crop_id: String, amount: int, initial_freshness: float = 100.0) -> void:
+	if amount <= 0:
+		return
+	var crop := config_loader.get_crop(crop_id)
+	var cname := String(crop.get("name", crop_id))
+	var shelf := float(crop.get("shelf_life_days", 3.0))
+	fresh_lots.append({
+		"crop_id": crop_id,
+		"name": cname,
+		"amount": amount,
+		"freshness": clampf(initial_freshness, 1.0, 100.0),
+		"shelf_life_days": maxf(shelf, 0.5),
+	})
+	_sync_food_from_lots()
+
+
+func consume_fresh_food(amount: int) -> int:
+	if amount <= 0 or fresh_lots.is_empty():
+		return 0
+	# FEFO: consume lowest freshness lots first so cooking rescues expiring produce
+	fresh_lots.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+		return float(a.get("freshness", 100.0)) < float(b.get("freshness", 100.0))
+	)
+	var remaining := amount
+	var consumed := 0
+	var kept: Array[Dictionary] = []
+	for lot in fresh_lots:
+		var amt := int(lot.get("amount", 0))
+		if amt <= 0:
+			continue
+		if remaining > 0:
+			var take := mini(amt, remaining)
+			amt -= take
+			remaining -= take
+			consumed += take
+		if amt > 0:
+			lot["amount"] = amt
+			kept.append(lot)
+	fresh_lots = kept
+	_sync_food_from_lots()
+	return consumed
+
+
+func compute_spoil_rate_mult(storage_temp: float) -> float:
+	if storage_temp <= 2.0:
+		return 0.25
+	if storage_temp <= 8.0:
+		return lerpf(0.25, 0.55, (storage_temp - 2.0) / 6.0)
+	if storage_temp <= 18.0:
+		return lerpf(0.55, 1.00, (storage_temp - 8.0) / 10.0)
+	return lerpf(1.00, 1.85, clampf((storage_temp - 18.0) / 12.0, 0.0, 1.0))
+
+
+func _update_storage_spoil_telemetry() -> void:
+	var kitchen_c := _find_first_module_cell("kitchen_hub")
+	var base_t := avg_indoor_temp
+	if kitchen_c.x >= 0:
+		base_t = grid.temperature[grid.idx(kitchen_c.x, kitchen_c.y)]
+	# Pantry compartment sits away from direct stove/reactor burner, blending room & kitchen tile temp
+	var pantry_ambient := lerpf(avg_indoor_temp, base_t, 0.35)
+	var cold_off := float(food_rules.get("cold_storage_temp_offset", -10.0))
+	if cold_storage_enabled and power_efficiency >= 0.45:
+		effective_storage_temp = clampf(minf(pantry_ambient + cold_off, 2.5 + maxf(0.0, pantry_ambient - 16.0) * 0.12), -4.0, 8.0)
+	else:
+		effective_storage_temp = pantry_ambient
+	spoil_rate_mult = compute_spoil_rate_mult(effective_storage_temp)
+
+
+func toggle_cold_storage() -> Dictionary:
+	if game_outcome != "playing":
+		return {"ok": false, "reason": "本局已结束"}
+	cold_storage_enabled = not cold_storage_enabled
+	_recompute_power_and_capacity()
+	_update_storage_spoil_telemetry()
+	var state_txt := "开启（-10℃低温保鲜，+2W）" if cold_storage_enabled else "关闭（常温储粮）"
+	toast_message.emit("储粮冷柜已%s" % state_txt, false)
+	state_changed.emit()
+	return {"ok": true, "cold_storage": cold_storage_enabled, "storage_temp": effective_storage_temp, "spoil_mult": spoil_rate_mult}
+
+
+func try_cook_hot_meal(by_crew: bool = false) -> Dictionary:
+	if game_outcome != "playing":
+		return {"ok": false, "reason": "本局已结束"}
+	_reconcile_external_food_change()
+	var kitchen_c := _find_first_module_cell("kitchen_hub")
+	if kitchen_c.x < 0 or not grid.is_module_operational(grid.idx(kitchen_c.x, kitchen_c.y)):
+		return {"ok": false, "reason": "储粮炊事舱不可用"}
+	var max_meals := int(crew_rules.get("max_hot_meals", 12))
+	if hot_meals >= max_meals:
+		var m_full := "保温热餐已达上限（%d/%d）" % [hot_meals, max_meals]
+		if not by_crew:
+			toast_message.emit(m_full, true)
+		return {"ok": false, "reason": m_full}
+	var raw_cost := int(food_rules.get("cook_raw_cost", 2))
+	if food < raw_cost:
+		var m_low := "生鲜口粮不足（烹制热餐需 %d 生鲜）" % raw_cost
+		if not by_crew:
+			toast_message.emit(m_low, true)
+		return {"ok": false, "reason": m_low}
+
+	var used := consume_fresh_food(raw_cost)
+	if used < raw_cost:
+		return {"ok": false, "reason": "生鲜扣减失败"}
+	hot_meals = mini(max_meals, hot_meals + 1)
+	total_cooked_batches += 1
+	hot_meal_freshness = minf(100.0, hot_meal_freshness + 30.0)
+	meal_cooked.emit(hot_meals, used)
+	if not by_crew:
+		toast_message.emit("灶台烹制热餐 +1（消耗 %d 生鲜，热餐 %d/%d）" % [used, hot_meals, max_meals], false)
+	state_changed.emit()
+	return {"ok": true, "hot_meals": hot_meals, "raw_used": used, "food_left": food}
+
+
+func _step_food_spoilage(dt: float) -> void:
+	_reconcile_external_food_change()
+	_update_storage_spoil_telemetry()
+	var day_sec := maxf(slot_duration * float(slots.size()), 12.0)
+
+	if not fresh_lots.is_empty():
+		var kept: Array[Dictionary] = []
+		var spoiled_total := 0
+		var spoiled_names: Array[String] = []
+		for lot in fresh_lots:
+			var amt := int(lot.get("amount", 0))
+			if amt <= 0:
+				continue
+			var shelf_days := maxf(float(lot.get("shelf_life_days", 3.0)), 0.5)
+			var decay := (dt / (shelf_days * day_sec)) * 100.0 * spoil_rate_mult
+			var nf := float(lot.get("freshness", 100.0)) - decay
+			if nf <= 0.0:
+				spoiled_total += amt
+				total_spoiled_food += amt
+				var lname := String(lot.get("name", "生鲜"))
+				spoiled_names.append(lname)
+				food_spoiled.emit(lname, amt)
+			else:
+				lot["freshness"] = nf
+				kept.append(lot)
+		fresh_lots = kept
+		_sync_food_from_lots()
+		if spoiled_total > 0:
+			toast_message.emit("食材腐败：%s 过期损失 %d 份（开启冷储可延缓）" % [spoiled_names[0], spoiled_total], true)
+
+	if hot_meals > 0:
+		var meal_shelf := maxf(float(food_rules.get("hot_meal_shelf_life_days", 3.5)), 1.0)
+		var meal_mult := 0.65 if power_efficiency >= 0.5 else 1.35
+		hot_meal_freshness = maxf(0.0, hot_meal_freshness - (dt / (meal_shelf * day_sec)) * 100.0 * meal_mult)
+		if hot_meal_freshness <= 0.0:
+			hot_meals = maxi(0, hot_meals - 1)
+			total_spoiled_food += 1
+			hot_meal_freshness = 70.0 if hot_meals > 0 else 100.0
+			food_spoiled.emit("保温热餐", 1)
+			toast_message.emit("热餐超时变质 -1（注意及时食用）", true)
+	else:
+		hot_meal_freshness = 100.0
 
 
 func set_speed(new_speed: float) -> void:
@@ -496,7 +1047,7 @@ func try_harvest(x: int, y: int) -> Dictionary:
 	var food_gain := int(crop.get("yield_food", 6))
 	var mat_gain := int(crop.get("yield_materials", 4))
 	var crop_name := String(crop.get("name", cid))
-	food += food_gain
+	add_fresh_food(cid, food_gain, 100.0)
 	materials += mat_gain
 	total_harvested += 1
 	var morale_bonus := float(crop.get("morale_bonus", 0.0))
@@ -572,6 +1123,10 @@ func step(delta: float) -> void:
 			if day <= target_days:
 				toast_message.emit("进入第 %d 天 · %s" % [day, String(get_current_slot().get("name", "清晨"))], false)
 
+	# 1B. Periodic hazard event cycle (M1-5) & night peak-heating synergy (M1-7)
+	_step_events(dt)
+	_update_peak_heating_state()
+
 	# 2. Power, battery & faulted battery leakage update
 	_recompute_power_and_capacity()
 	var prev_eff := power_efficiency
@@ -587,7 +1142,7 @@ func step(delta: float) -> void:
 		is_brownout = false
 		power_efficiency = 1.0
 
-	# 3. Module wear & fault transition (M1-3)
+	# 3. Module wear & fault transition (M1-3 + M1-5 event wear surge)
 	_step_module_maintenance(dt)
 
 	if slot_changed or _field_dirty or absf(prev_eff - power_efficiency) > 0.02:
@@ -603,10 +1158,11 @@ func step(delta: float) -> void:
 		_step_humidity(thermal_interval)
 		_step_co2(thermal_interval)
 
-	# 5. Crop growth & water consumption tick
+	# 5. Crop growth, water consumption & fresh produce spoilage (M1-6)
 	_step_crops(dt)
+	_step_food_spoilage(dt)
 
-	# 6. Crew needs, scheduled duties, pathfinding & comm tower repair (M1-4)
+	# 6. Crew needs, scheduled duties, pathfinding & comm tower repair (M1-4 + M1-6)
 	_step_crew(dt)
 
 	# 7. Telemetry & Win/Loss evaluation
@@ -662,7 +1218,8 @@ func _step_module_maintenance(dt: float) -> void:
 				if water < 15.0 or grid.temperature[i] < 4.0:
 					stress = 1.25
 
-		var next_dur := maxf(0.0, grid.module_durability[i] - base_wear * stress * dt)
+		var ev_wear := get_event_wear_mult()
+		var next_dur := maxf(0.0, grid.module_durability[i] - base_wear * stress * ev_wear * dt)
 		grid.module_durability[i] = next_dur
 		if next_dur <= 0.0 and grid.module_faulted[i] == 0:
 			grid.module_faulted[i] = 1
@@ -696,8 +1253,15 @@ func _recompute_power_and_capacity() -> void:
 		var mid := grid.module_ids[i]
 		var mod := config_loader.get_module(mid)
 		gen += float(mod.get("power_gen", 0.0))
-		use += float(mod.get("power_use", 0.0))
+		var m_use := float(mod.get("power_use", 0.0))
+		if mid == "heater" and is_peak_heating_active:
+			m_use *= peak_heater_power_mult
+		use += m_use
 		cap += float(mod.get("battery_cap", 0.0))
+	if cold_storage_enabled:
+		use += float(food_rules.get("cold_storage_power_use", 2.0))
+	gen = maxf(6.0, gen + get_event_power_gen_delta())
+	use *= get_event_power_use_mult()
 	power_gen = gen
 	power_use = use
 	net_power = gen - use
@@ -713,6 +1277,10 @@ func _recompute_light_and_humidity() -> void:
 		for x in range(w):
 			var i := grid.idx(x, y)
 			grid.light_level[i] = ambient_light
+			if grid.terrain[i] == GreenhouseGrid.TERRAIN_FLOOR and ambient_light > 12.0:
+				var exp := grid.get_boundary_exposure(x, y)
+				if bool(exp["touches_window"]):
+					grid.light_level[i] = clampf(ambient_light + 6.0, 0.0, 100.0)
 
 	for y in range(h):
 		for x in range(w):
@@ -905,6 +1473,9 @@ func _step_co2(dt: float) -> void:
 
 func _step_thermal(dt: float) -> void:
 	var outdoor := get_outdoor_temp()
+	var night_factor := get_night_cold_factor()
+	var night_mult := 1.0 + night_leak_bonus * night_factor
+	var ev_leak_mult := get_event_wall_leak_mult()
 	var w := grid.width
 	var h := grid.height
 	var total := w * h
@@ -920,6 +1491,8 @@ func _step_thermal(dt: float) -> void:
 			var mid := grid.module_ids[i]
 			var mod := config_loader.get_module(mid)
 			var heat_out := float(mod.get("heat_output", 0.0)) * power_efficiency
+			if mid == "heater" and is_peak_heating_active:
+				heat_out *= peak_heater_heat_mult
 			if mid == "battery" and net_power < 0.0 and battery_charge > 0.1:
 				heat_out *= 1.7
 			var heat_rad := int(mod.get("heat_radius", 0))
@@ -940,6 +1513,7 @@ func _step_thermal(dt: float) -> void:
 						var add_deg := heat_out * falloff * dt * 0.42
 						grid.temp_scratch[ni] += add_deg
 
+	var total_loss := 0.0
 	for y in range(h):
 		for x in range(w):
 			var i := grid.idx(x, y)
@@ -948,13 +1522,14 @@ func _step_thermal(dt: float) -> void:
 				grid.temperature[i] = lerpf(grid.temp_scratch[i], outdoor, clampf(dt * 1.4, 0.0, 1.0))
 				continue
 			if t == GreenhouseGrid.TERRAIN_WALL:
-				grid.temperature[i] = lerpf(grid.temp_scratch[i], outdoor * 0.55 + avg_indoor_temp * 0.45, clampf(dt * 0.4, 0.0, 1.0))
+				var wk := grid.wall_kind[i]
+				var out_w := 0.72 if wk == GreenhouseGrid.WALL_AIRLOCK else (0.66 if wk == GreenhouseGrid.WALL_WINDOW else 0.55)
+				grid.temperature[i] = lerpf(grid.temp_scratch[i], outdoor * out_w + avg_indoor_temp * (1.0 - out_w), clampf(dt * 0.45, 0.0, 1.0))
 				continue
 
 			var center := grid.temp_scratch[i]
 			var sum_nb := 0.0
 			var weight_nb := 0.0
-			var touches_wall := false
 			var dirs: Array[Vector2i] = [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]
 			for d: Vector2i in dirs:
 				var nx: int = x + d.x
@@ -967,18 +1542,23 @@ func _step_thermal(dt: float) -> void:
 					sum_nb += grid.temp_scratch[ni]
 					weight_nb += 1.0
 				elif nt == GreenhouseGrid.TERRAIN_WALL:
-					touches_wall = true
-					sum_nb += grid.temp_scratch[ni] * 0.28 + center * 0.72
-					weight_nb += 0.35
+					var w_pull := 0.44 if grid.wall_kind[ni] != GreenhouseGrid.WALL_INSULATED else 0.28
+					sum_nb += grid.temp_scratch[ni] * w_pull + center * (1.0 - w_pull)
+					weight_nb += 0.38
 
 			var diffused := center
 			if weight_nb > 0.0:
 				var avg_nb := sum_nb / weight_nb
 				diffused = center + (avg_nb - center) * clampf(diffusion_rate * dt * 4.0, 0.0, 0.45)
 
-			var leak := outdoor_leak_rate + (wall_leak_rate if touches_wall else 0.0)
-			diffused = lerpf(diffused, outdoor, clampf(leak * dt, 0.0, 0.25))
-			grid.temperature[i] = clampf(diffused, min_temp, max_temp)
+			var exp := grid.get_boundary_exposure(x, y)
+			var touches_wall := bool(exp["touches_wall"])
+			var b_mult := float(exp["leak_mult"])
+			var leak := outdoor_leak_rate * night_mult + (wall_leak_rate * b_mult * night_mult * ev_leak_mult if touches_wall else 0.0)
+			var after_leak := lerpf(diffused, outdoor, clampf(leak * dt, 0.0, 0.35))
+			total_loss += maxf(0.0, diffused - after_leak) / maxf(dt, 0.01)
+			grid.temperature[i] = clampf(after_leak, min_temp, max_temp)
+	current_heat_loss_index = total_loss
 
 
 func compute_crop_growth_factors(cell_idx: int) -> Dictionary:
@@ -1172,9 +1752,13 @@ func _step_crew(dt: float) -> void:
 	var hunger_decay := float(crew_rules.get("hunger_decay_per_sec", 0.42))
 	var eat_thresh := float(crew_rules.get("eat_threshold", 48.0))
 	var eat_cost := int(crew_rules.get("eat_food_cost", 2))
-	var eat_hunger := float(crew_rules.get("eat_hunger_gain", 42.0))
-	var eat_warmth := float(crew_rules.get("eat_warmth_gain", 8.0))
-	var eat_morale := float(crew_rules.get("eat_morale_gain", 4.0))
+	var cook_raw_cost := int(food_rules.get("cook_raw_cost", 2))
+	var hot_hunger := float(food_rules.get("hot_meal_hunger_gain", 52.0))
+	var hot_warmth := float(food_rules.get("hot_meal_warmth_gain", 18.0))
+	var hot_morale := float(food_rules.get("hot_meal_morale_gain", 8.0))
+	var raw_hunger := float(food_rules.get("raw_food_hunger_gain", 36.0))
+	var raw_warmth := float(food_rules.get("raw_food_warmth_gain", 2.0))
+	var raw_morale := float(food_rules.get("raw_food_morale_gain", 0.0))
 	var warm_ok := float(crew_rules.get("warm_comfortable_temp", 14.0))
 	var warm_cold := float(crew_rules.get("warm_cold_temp", 6.0))
 	var w_gain := float(crew_rules.get("warmth_gain_per_sec", 0.85))
@@ -1270,9 +1854,10 @@ func _step_crew(dt: float) -> void:
 		var spec_mult := 1.35 if String(agent.get("specialty", "")) == scheduled else 1.0
 		var morale_mult := lerpf(0.50, 1.18, morale / 100.0)
 
-		var can_eat_now := (hot_meals > 0 and food >= 1) or (food >= eat_cost)
+		var can_eat_now := (hot_meals > 0) or (food >= eat_cost)
 		var need_eat := hunger <= eat_thresh and can_eat_now and kitchen_cell.x >= 0
-		var need_warm := warmth <= 40.0
+		var was_warming := String(agent.get("active_duty", "")) == "warm"
+		var need_warm := (warmth <= 42.0) or (was_warming and warmth < 68.0)
 
 		if need_eat:
 			active_duty = "eat"
@@ -1306,12 +1891,12 @@ func _step_crew(dt: float) -> void:
 				"cook":
 					if kitchen_cell.x >= 0:
 						desired_cell = kitchen_cell
-						if hot_meals < max_meals and food >= 1:
+						if hot_meals < max_meals and food >= cook_raw_cost:
 							duty_label = "炊事·备餐"
 							detail = "烹制热餐 (%d/%d)" % [hot_meals, max_meals]
 						else:
 							duty_label = "炊事·保温"
-							detail = "热餐已满 (%d/%d)" % [hot_meals, max_meals]
+							detail = "热餐就绪 (%d/%d)" % [hot_meals, max_meals]
 					else:
 						duty_label = "炊事·待命"
 						detail = "无炊事舱"
@@ -1376,19 +1961,19 @@ func _step_crew(dt: float) -> void:
 		# 4. Perform arrival job execution
 		if arrived:
 			if active_duty == "eat":
-				if hot_meals > 0 and food >= 1:
+				if hot_meals > 0:
+					# Hot meal already consumed raw ingredients when cooked — NO double deduction!
 					hot_meals -= 1
-					food -= 1
-					hunger = minf(100.0, hunger + eat_hunger + 8.0)
-					warmth = minf(100.0, warmth + eat_warmth + 10.0)
-					morale = minf(100.0, morale + eat_morale + 6.0)
+					hunger = minf(100.0, hunger + hot_hunger)
+					warmth = minf(100.0, warmth + hot_warmth)
+					morale = minf(100.0, morale + hot_morale)
 					detail = "享用热餐"
 				elif food >= eat_cost:
-					food -= eat_cost
-					hunger = minf(100.0, hunger + eat_hunger)
-					warmth = minf(100.0, warmth + eat_warmth)
-					morale = minf(100.0, morale + eat_morale)
-					detail = "进食口粮"
+					consume_fresh_food(eat_cost)
+					hunger = minf(100.0, hunger + raw_hunger)
+					warmth = minf(100.0, warmth + raw_warmth)
+					morale = minf(100.0, morale + raw_morale)
+					detail = "进食生鲜"
 				work_prog = 0.0
 			elif active_duty == "warm":
 				detail = "取暖恢复 %.0f%%" % warmth
@@ -1415,18 +2000,18 @@ func _step_crew(dt: float) -> void:
 					else:
 						desired_cell = _pick_patrol_cell(r, idx_c, agent, dt)
 			elif active_duty == "cook":
-				if hot_meals < max_meals and food >= 1:
+				if hot_meals < max_meals and food >= cook_raw_cost:
 					work_prog += (dt / cook_batch_sec) * spec_mult * morale_mult * maxf(power_efficiency, 0.4)
 					if work_prog >= 1.0:
 						work_prog = 0.0
-						hot_meals = mini(max_meals, hot_meals + 1)
-						total_cooked_batches += 1
-						for j in range(crew_agents.size()):
-							var mate: Dictionary = crew_agents[j]
-							if bool(mate["alive"]):
-								mate["morale"] = minf(100.0, float(mate["morale"]) + 1.2)
-								crew_agents[j] = mate
-						morale = minf(100.0, morale + 1.2)
+						var cook_res := try_cook_hot_meal(true)
+						if bool(cook_res.get("ok", false)):
+							for j in range(crew_agents.size()):
+								var mate: Dictionary = crew_agents[j]
+								if bool(mate["alive"]):
+									mate["morale"] = minf(100.0, float(mate["morale"]) + 1.2)
+									crew_agents[j] = mate
+							morale = minf(100.0, morale + 1.2)
 				else:
 					work_prog = 1.0
 					morale = minf(100.0, morale + 0.12 * dt)

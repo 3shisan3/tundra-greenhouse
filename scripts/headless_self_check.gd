@@ -15,12 +15,13 @@ func _assert(cond: bool, msg: String) -> void:
 
 
 func _initialize() -> void:
-	print("=== tundra-greenhouse headless self-check (M0+M1-1..4 full suite) ===")
+	print("=== tundra-greenhouse headless self-check (M0+M1-1..7 full suite) ===")
 	var loader := ConfigLoader.new()
 	_assert(loader.load_all(), "ConfigLoader.load_all() succeeds")
 	_assert(loader.buildable_ids.size() == 6, "6 buildable modules loaded (got %d)" % loader.buildable_ids.size())
 	_assert(loader.crops.size() >= 6, "At least 6 crops loaded for M1-2 (got %d)" % loader.crops.size())
 	_assert(loader.crew_defs.size() == 4, "4 crew defs loaded")
+	_assert(loader.event_order.size() >= 3, "At least 3 hazard events loaded for M1-5 (got %d)" % loader.event_order.size())
 
 	var sim := GreenhouseSimulation.new()
 	sim.setup(loader)
@@ -175,16 +176,29 @@ func _initialize() -> void:
 	sim._step_crops(5.0)
 	_assert(sim.grid.crop_progress[ci] == 0.0 and sim.grid.crop_frost_damage[ci] > 0.0, "Sub-zero cell stalls crop growth and accrues frost damage")
 
-	# 6. Crew needs, rest pod, collapse & comm repair (M0-3)
+	# 6. Crew needs, rest pod, collapse & comm repair (M0-3 + M1-6 anti-double-deduction)
 	sim.reset()
 	_assert(sim.alive_crew_count == 4 and sim.game_outcome == "playing", "4 crew start alive in playing state")
 	var ag0: Dictionary = sim.crew_agents[0]
 	ag0["hunger"] = 30.0
+	ag0["warmth"] = 55.0
 	ag0["pos"] = sim.grid.cell_to_world_center(4, 4)
 	sim.crew_agents[0] = ag0
 	var f_pre := sim.food
+	var hm_pre := sim.hot_meals
 	sim.step(0.5)
-	_assert(sim.food < f_pre and float(sim.crew_agents[0]["hunger"]) > 55.0, "Hungry crew eats at kitchen hub and restores hunger")
+	_assert(sim.hot_meals == hm_pre - 1 and sim.food == f_pre and float(sim.crew_agents[0]["hunger"]) > 70.0 and float(sim.crew_agents[0]["warmth"]) > 68.0, "Eating hot meal deducts ONLY hot_meals (no double food deduction) and strongly restores hunger & warmth")
+
+	# Raw food consumption when hot_meals == 0
+	sim.hot_meals = 0
+	var ag0_raw: Dictionary = sim.crew_agents[0]
+	ag0_raw["hunger"] = 30.0
+	ag0_raw["warmth"] = 55.0
+	ag0_raw["pos"] = sim.grid.cell_to_world_center(4, 4)
+	sim.crew_agents[0] = ag0_raw
+	var f_pre_raw := sim.food
+	sim.step(0.5)
+	_assert(sim.food == f_pre_raw - 2 and float(sim.crew_agents[0]["hunger"]) > 55.0, "Hungry crew eats raw fresh food when no hot meals exist and deducts 2 food")
 
 	# Rest pod warmth & morale recovery
 	var ag1: Dictionary = sim.crew_agents[1]
@@ -351,6 +365,137 @@ func _initialize() -> void:
 			break
 	_assert(sim.grid.module_faulted[sim.grid.idx(8, 6)] == 0 and sim.total_repairs > rep_pre, "Repair-scheduled crew pathfinds to faulted heater and restores it")
 
+	# 7D. M1-5: Periodic hazard forecast, trigger & emergency mitigation (polar_storm / power_overload / equipment_surge)
+	sim.reset()
+	_assert(sim.event_state == "calm", "Simulation starts in calm event state")
+	var saw_forecast := false
+	var saw_active := false
+	for _evk in range(130):
+		sim.step(0.5)
+		if sim.event_state == "forecast":
+			saw_forecast = true
+		if sim.event_state == "active":
+			saw_active = true
+			break
+	_assert(saw_forecast and saw_active, "Periodic hazard cycle naturally forecasts and then triggers an active event")
+
+	# Polar storm outdoor drop + wall leak surge + emergency response
+	sim.reset()
+	var base_out_t := sim.get_outdoor_temp()
+	sim.trigger_event_now("polar_storm")
+	var storm_out_t := sim.get_outdoor_temp()
+	var storm_leak_pre := sim.get_event_wall_leak_mult()
+	_assert(storm_out_t <= base_out_t - 10.0 and storm_leak_pre > 1.4, "Polar storm drops outdoor temp (%.1f -> %.1f) and raises wall leak (%.2fx)" % [base_out_t, storm_out_t, storm_leak_pre])
+	var mat_ev0 := sim.materials
+	var dur_ev0 := sim.event_timer
+	var resp_storm := sim.try_emergency_response()
+	_assert(bool(resp_storm.get("ok", false)) and sim.event_mitigated and sim.materials == mat_ev0 - 10, "Storm emergency response deducts 10 materials and marks mitigated")
+	_assert(sim.get_event_wall_leak_mult() < storm_leak_pre - 0.25 and sim.event_timer < dur_ev0, "Storm mitigation cuts wall heat-loss penalty and trims duration")
+
+	# Power overload lowers power_gen & raises power_use; emergency stabilizes & adds battery
+	sim.reset()
+	var gen_norm := sim.power_gen
+	var use_norm := sim.power_use
+	sim.trigger_event_now("power_overload")
+	_assert(sim.power_gen < gen_norm - 5.0 and sim.power_use > use_norm + 3.0, "Power overload reduces generation (%.0f->%.0fW) and surges load (%.0f->%.0fW)" % [gen_norm, sim.power_gen, use_norm, sim.power_use])
+	var bat_pre_ov := sim.battery_charge
+	var resp_ov := sim.try_emergency_response()
+	_assert(bool(resp_ov.get("ok", false)) and sim.battery_charge > bat_pre_ov + 5.0, "Power overload emergency stabilizes grid and recovers battery reserve")
+
+	# Equipment surge triggers fault; emergency repairs all faulted modules
+	sim.reset()
+	sim.trigger_event_now("equipment_surge")
+	_assert(sim.faulted_module_count >= 1 and sim.get_event_wear_mult() > 2.0, "Equipment surge faults a module on onset and increases wear mult")
+	var resp_eq := sim.try_emergency_response()
+	_assert(bool(resp_eq.get("ok", false)) and sim.faulted_module_count == 0 and int(resp_eq.get("repaired", 0)) >= 1, "Equipment surge emergency overhaul clears faulted modules immediately")
+
+	# Pre-mitigation during forecast suppresses onset fault
+	sim.reset()
+	sim.trigger_event_forecast("equipment_surge", 2.0)
+	var prep_res := sim.try_emergency_response()
+	_assert(bool(prep_res.get("ok", false)) and sim.event_mitigated, "Pre-mitigation during forecast succeeds")
+	for _pf in range(8):
+		sim.step(0.5)
+	_assert(sim.event_state == "active" and sim.faulted_module_count == 0, "Pre-mitigated equipment surge triggers with zero onset faults")
+
+	# 7E. M1-6: Fresh produce shelf life, cold-storage slowdown & FEFO hot meal cooking
+	sim.reset()
+	var lots_pre := sim.fresh_lots.size()
+	sim.grid.crop_progress[sim.grid.idx(10, 6)] = 1.0
+	sim.try_harvest(10, 6)
+	_assert(sim.fresh_lots.size() == lots_pre + 1, "Harvesting appends a fresh produce lot with shelf life")
+	# Warm vs cold storage spoilage rate comparison
+	var warm_mult := sim.compute_spoil_rate_mult(22.0)
+	var cold_mult := sim.compute_spoil_rate_mult(0.0)
+	_assert(cold_mult <= 0.30 and warm_mult > cold_mult * 3.5, "Cold storage dramatically slows spoilage (0C=%.2fx vs 22C=%.2fx)" % [cold_mult, warm_mult])
+	var kc := sim._find_first_module_cell("kitchen_hub")
+	sim.grid.temperature[sim.grid.idx(kc.x, kc.y)] = 14.0
+	var sp_warm_before := sim.spoil_rate_mult
+	var cold_tog := sim.toggle_cold_storage()
+	_assert(bool(cold_tog.get("ok", false)) and sim.cold_storage_enabled and sim.spoil_rate_mult < sp_warm_before * 0.65, "Toggling cold storage drops effective storage temp and cuts spoil_rate_mult (%.2f -> %.2f)" % [sp_warm_before, sim.spoil_rate_mult])
+	sim.toggle_cold_storage()
+	# Spoilage expiration removes rotten lot and tracks total_spoiled_food
+	sim.fresh_lots.append({"crop_id": "frost_berry", "name": "霜莓", "amount": 5, "freshness": 1.0, "shelf_life_days": 1.0})
+	sim._sync_food_from_lots()
+	var food_with_rot := sim.food
+	sim._step_food_spoilage(12.0)
+	_assert(sim.total_spoiled_food >= 5 and sim.food <= food_with_rot - 5, "Expired fresh lot spoils accurately and updates inventory (spoiled=%d)" % sim.total_spoiled_food)
+	# Manual cooking uses FEFO & deducts 2 fresh -> +1 hot meal with zero double deduction
+	sim.reset()
+	sim.fresh_lots.append({"crop_id": "frost_berry", "name": "霜莓", "amount": 2, "freshness": 18.0, "shelf_life_days": 1.8})
+	sim._sync_food_from_lots()
+	var f_cook_pre := sim.food
+	var hm_cook_pre := sim.hot_meals
+	var ck_res := sim.try_cook_hot_meal(false)
+	_assert(bool(ck_res.get("ok", false)) and sim.food == f_cook_pre - 2 and sim.hot_meals == hm_cook_pre + 1 and sim.min_freshness_pct > 90.0, "Cooking consumes 2 lowest-freshness FEFO produce and produces +1 hot meal")
+
+	# 7F. M1-7: Nighttime plunge, window/airlock boundary heat loss & heater-battery peak synergy
+	sim.reset()
+	sim.slot_index = 1 # day
+	sim.slot_elapsed = 9.0
+	var t_day_out := sim.get_outdoor_temp()
+	sim.slot_index = 3 # night peak
+	sim.slot_elapsed = 9.0
+	var t_night_out := sim.get_outdoor_temp()
+	_assert(t_night_out <= t_day_out - 22.0 and t_night_out <= -40.0, "Deep night outdoor temp plunges sharply vs day (day=%.1fC, night=%.1fC)" % [t_day_out, t_night_out])
+	var exp_airlock := sim.grid.get_boundary_exposure(3, 6) # adjacent to (2,6) airlock
+	var exp_window := sim.grid.get_boundary_exposure(7, 2) # adjacent to (7,1) window
+	var exp_center := sim.grid.get_boundary_exposure(10, 6) # interior floor
+	_assert(bool(exp_airlock["touches_airlock"]) and float(exp_airlock["leak_mult"]) >= 2.5, "Airlock-adjacent tile has high boundary leak multiplier (%.2fx)" % float(exp_airlock["leak_mult"]))
+	_assert(bool(exp_window["touches_window"]) and float(exp_window["leak_mult"]) >= 2.0, "Window-adjacent tile has elevated boundary leak multiplier (%.2fx)" % float(exp_window["leak_mult"]))
+	_assert(float(exp_center["leak_mult"]) == 1.0, "Interior floor tile has baseline 1.0x leak multiplier")
+	# Thermal cooling comparison: airlock-edge tile cools faster than interior tile without heater
+	sim.grid.temperature[sim.grid.idx(18, 6)] = 16.0 # adjacent to (19,6) airlock
+	sim.grid.temperature[sim.grid.idx(13, 6)] = 16.0 # interior far from wall
+	for _thn in range(16):
+		sim._step_thermal(0.25)
+	_assert(sim.grid.temperature[sim.grid.idx(18, 6)] < sim.grid.temperature[sim.grid.idx(13, 6)] - 1.0, "Airlock boundary tile loses heat noticeably faster at night (edge=%.1fC vs center=%.1fC)" % [sim.grid.temperature[sim.grid.idx(18, 6)], sim.grid.temperature[sim.grid.idx(13, 6)]])
+
+	# Heater + Battery peak synergy: auto-boost activates at peak night, discharges battery under heavy heater load, holds higher indoor temp than eco
+	sim.reset()
+	sim.try_build(12, 6, "heater")
+	sim.try_build(14, 6, "heater")
+	sim.battery_charge = sim.battery_capacity
+	sim.slot_index = 3
+	sim.slot_elapsed = 9.0
+	sim.set_peak_heating_mode("eco")
+	var pwr_eco := sim.power_use
+	for _ec in range(20):
+		sim.step(0.5)
+	var avg_t_eco := sim.avg_indoor_temp
+	sim.reset()
+	sim.try_build(12, 6, "heater")
+	sim.try_build(14, 6, "heater")
+	sim.battery_charge = sim.battery_capacity
+	sim.slot_index = 3
+	sim.slot_elapsed = 9.0
+	sim.set_peak_heating_mode("auto")
+	_assert(sim.is_peak_heating_active and sim.power_use > pwr_eco + 8.0, "Night cold auto-activates peak heating synergy and boosts heater draw (eco=%.1fW -> peak=%.1fW)" % [pwr_eco, sim.power_use])
+	var bat_peak_pre := sim.battery_charge
+	for _pk in range(20):
+		sim.step(0.5)
+	_assert(sim.battery_charge < bat_peak_pre - 2.0 and sim.avg_indoor_temp > avg_t_eco + 0.8, "Heater-battery synergy discharges reserve during night peak and keeps greenhouse warmer (eco=%.1fC vs peak=%.1fC)" % [avg_t_eco, sim.avg_indoor_temp])
+
 	# 8. Queue Main scene for frame-1 HUD, Overlay, Pause Mask, Schedule Panel, Crew Collapse & SFX integration (M0-4 / M0-5 / M1-3 / M1-4)
 	var main_packed: PackedScene = load("res://scenes/main.tscn")
 	_assert(main_packed != null, "Main scene loads cleanly")
@@ -369,7 +514,7 @@ func _process(_delta: float) -> bool:
 	if _main_node != null:
 		var st0: Dictionary = _main_node.call("get_hud_state")
 		_assert(bool(st0.get("ready", false)), "Main HUD initializes cleanly")
-		_assert(int(st0.get("sfx_loaded", 0)) == 10, "All 10 Kenney CC0 SFX streams loaded (got %d)" % int(st0.get("sfx_loaded", 0)))
+		_assert(int(st0.get("sfx_loaded", 0)) == 12, "All 12 Kenney CC0 SFX streams loaded (got %d)" % int(st0.get("sfx_loaded", 0)))
 		_assert(not bool(st0.get("pause_overlay_visible", true)), "Pause overlay hidden on startup")
 		_assert(not bool(st0.get("schedule_open", true)), "Schedule panel hidden on startup")
 
@@ -436,6 +581,25 @@ func _process(_delta: float) -> bool:
 		_main_node.call("_toggle_selected_module")
 		var st_tg2: Dictionary = _main_node.call("get_hud_state")
 		_assert(bool(st_tg2.get("selected_module_enabled", false)), "Selected heater toggles back on via HUD action")
+
+		# M1-5 / M1-6 / M1-7 HUD hooks: cold storage, manual cook, peak heating mode, event emergency action
+		_main_node.call("_toggle_cold_storage_action")
+		var st_cs: Dictionary = _main_node.call("get_hud_state")
+		_assert(bool(st_cs.get("cold_storage", false)), "HUD action toggles cold storage ON")
+		var hm_hud0 := int(st_cs.get("hot_meals", 0))
+		var fd_hud0 := int(st_cs.get("food", 0))
+		_main_node.call("_trigger_manual_cook")
+		var st_ck: Dictionary = _main_node.call("get_hud_state")
+		_assert(int(st_ck.get("hot_meals", 0)) == hm_hud0 + 1 and int(st_ck.get("food", 0)) == fd_hud0 - 2, "HUD manual cook converts 2 fresh food to +1 hot meal")
+		var pm0 := String(st_ck.get("peak_heating_mode", ""))
+		_main_node.call("_cycle_peak_heating_action")
+		var st_pm: Dictionary = _main_node.call("get_hud_state")
+		_assert(String(st_pm.get("peak_heating_mode", "")) != pm0, "HUD cycles peak heating synergy mode (%s -> %s)" % [pm0, String(st_pm.get("peak_heating_mode", ""))])
+		_main_node.sim.trigger_event_forecast("polar_storm", 10.0)
+		_main_node.call("_refresh_hud")
+		_main_node.call("_trigger_emergency_action")
+		var st_ev: Dictionary = _main_node.call("get_hud_state")
+		_assert(bool(st_ev.get("event_mitigated", false)) and String(st_ev.get("event_id", "")) == "polar_storm", "HUD emergency action mitigates forecasted polar_storm")
 
 		root.remove_child(_main_node)
 		_main_node.free()
