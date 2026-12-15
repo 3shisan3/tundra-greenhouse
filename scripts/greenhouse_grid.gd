@@ -14,6 +14,9 @@ var indoor_rect: Rect2i = Rect2i(3, 2, 16, 10)
 var terrain: PackedInt32Array = PackedInt32Array()
 var module_ids: PackedStringArray = PackedStringArray()
 var fixed_flags: PackedByteArray = PackedByteArray()
+var module_durability: PackedFloat32Array = PackedFloat32Array()
+var module_faulted: PackedByteArray = PackedByteArray()
+var module_enabled: PackedByteArray = PackedByteArray()
 var temperature: PackedFloat32Array = PackedFloat32Array()
 var temp_scratch: PackedFloat32Array = PackedFloat32Array()
 var light_level: PackedFloat32Array = PackedFloat32Array()
@@ -24,6 +27,7 @@ var co2_scratch: PackedFloat32Array = PackedFloat32Array()
 var crop_ids: PackedStringArray = PackedStringArray()
 var crop_progress: PackedFloat32Array = PackedFloat32Array()
 var crop_frost_damage: PackedFloat32Array = PackedFloat32Array()
+var planter_tended_timer: PackedFloat32Array = PackedFloat32Array()
 var decor_rocks: PackedInt32Array = PackedInt32Array()
 
 var config_loader: ConfigLoader
@@ -43,6 +47,9 @@ func setup(loader: ConfigLoader) -> void:
 	terrain.resize(total)
 	module_ids.resize(total)
 	fixed_flags.resize(total)
+	module_durability.resize(total)
+	module_faulted.resize(total)
+	module_enabled.resize(total)
 	temperature.resize(total)
 	temp_scratch.resize(total)
 	light_level.resize(total)
@@ -53,6 +60,7 @@ func setup(loader: ConfigLoader) -> void:
 	crop_ids.resize(total)
 	crop_progress.resize(total)
 	crop_frost_damage.resize(total)
+	planter_tended_timer.resize(total)
 	decor_rocks.resize(total)
 
 	var thermal_cfg: Dictionary = loader.config.get("thermal", {})
@@ -75,9 +83,13 @@ func setup(loader: ConfigLoader) -> void:
 			var pt := Vector2i(x, y)
 			module_ids[i] = ""
 			fixed_flags[i] = 0
+			module_durability[i] = 100.0
+			module_faulted[i] = 0
+			module_enabled[i] = 1
 			crop_ids[i] = ""
 			crop_progress[i] = 0.0
 			crop_frost_damage[i] = 0.0
+			planter_tended_timer[i] = 0.0
 			decor_rocks[i] = -1
 			light_level[i] = 20.0
 			if indoor_rect.has_point(pt):
@@ -115,6 +127,9 @@ func setup(loader: ConfigLoader) -> void:
 				var fi := idx(fx, fy)
 				module_ids[fi] = fid
 				fixed_flags[fi] = 1
+				module_durability[fi] = 100.0
+				module_faulted[fi] = 0
+				module_enabled[fi] = 1
 
 	var starters: Array = loader.config.get("starter_modules", [])
 	for s in starters:
@@ -126,6 +141,9 @@ func setup(loader: ConfigLoader) -> void:
 				var si := idx(sx, sy)
 				module_ids[si] = sid
 				fixed_flags[si] = 0
+				module_durability[si] = 100.0
+				module_faulted[si] = 0
+				module_enabled[si] = 1
 				if sid == "planter":
 					crop_ids[si] = String(s.get("crop", "frost_sprout"))
 					crop_progress[si] = clampf(float(s.get("progress", 0.0)), 0.0, 1.0)
@@ -145,6 +163,10 @@ func world_to_cell(world_pos: Vector2) -> Vector2i:
 
 func cell_to_world_center(x: int, y: int) -> Vector2:
 	return Vector2((float(x) + 0.5) * float(tile_size), (float(y) + 0.5) * float(tile_size))
+
+
+func is_module_operational(i: int) -> bool:
+	return (not module_ids[i].is_empty()) and module_faulted[i] == 0 and module_enabled[i] == 1
 
 
 func can_build(x: int, y: int, module_id: String, available_materials: int) -> Dictionary:
@@ -168,6 +190,10 @@ func place_module(x: int, y: int, module_id: String, default_crop: String = "fro
 	var i := idx(x, y)
 	module_ids[i] = module_id
 	fixed_flags[i] = 0
+	module_durability[i] = 100.0
+	module_faulted[i] = 0
+	module_enabled[i] = 1
+	planter_tended_timer[i] = 0.0
 	if module_id == "planter":
 		crop_ids[i] = default_crop
 		crop_progress[i] = 0.0
@@ -198,9 +224,88 @@ func remove_module(x: int, y: int) -> void:
 	var i := idx(x, y)
 	module_ids[i] = ""
 	fixed_flags[i] = 0
+	module_durability[i] = 100.0
+	module_faulted[i] = 0
+	module_enabled[i] = 1
 	crop_ids[i] = ""
 	crop_progress[i] = 0.0
 	crop_frost_damage[i] = 0.0
+	planter_tended_timer[i] = 0.0
+
+
+func find_path(start: Vector2i, goal: Vector2i) -> Array[Vector2i]:
+	var result: Array[Vector2i] = []
+	if not in_bounds(start.x, start.y) or not in_bounds(goal.x, goal.y):
+		return result
+	if start == goal:
+		return result
+
+	var total := width * height
+	var dist := PackedFloat32Array()
+	dist.resize(total)
+	dist.fill(1e9)
+	var prev := PackedInt32Array()
+	prev.resize(total)
+	prev.fill(-1)
+	var visited := PackedByteArray()
+	visited.resize(total)
+	visited.fill(0)
+
+	var start_i := idx(start.x, start.y)
+	var goal_i := idx(goal.x, goal.y)
+	dist[start_i] = 0.0
+	var open_list: Array[int] = [start_i]
+	var dirs: Array[Vector2i] = [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]
+
+	while not open_list.is_empty():
+		var best_pos := 0
+		var best_u := open_list[0]
+		var best_d := dist[best_u]
+		for k in range(1, open_list.size()):
+			var cand := open_list[k]
+			if dist[cand] < best_d:
+				best_d = dist[cand]
+				best_u = cand
+				best_pos = k
+		open_list.remove_at(best_pos)
+		if visited[best_u] == 1:
+			continue
+		visited[best_u] = 1
+		if best_u == goal_i:
+			break
+
+		var ux := best_u % width
+		var uy := best_u / width
+		for d: Vector2i in dirs:
+			var nx: int = ux + d.x
+			var ny: int = uy + d.y
+			if not in_bounds(nx, ny):
+				continue
+			var ni := idx(nx, ny)
+			if visited[ni] == 1:
+				continue
+			if terrain[ni] != TERRAIN_FLOOR and ni != goal_i:
+				continue
+			# Open aisles cost 1.0; stepping across modules costs 3.2 so crew naturally route around equipment
+			var step_cost := 1.0
+			if ni != goal_i and not module_ids[ni].is_empty():
+				step_cost = 3.2
+			var nd := best_d + step_cost
+			if nd < dist[ni]:
+				dist[ni] = nd
+				prev[ni] = best_u
+				open_list.append(ni)
+
+	if prev[goal_i] == -1:
+		result.append(goal)
+		return result
+
+	var cur := goal_i
+	while cur != -1 and cur != start_i:
+		result.append(Vector2i(cur % width, cur / width))
+		cur = prev[cur]
+	result.reverse()
+	return result
 
 
 func get_terrain_name(t: int) -> String:
@@ -230,6 +335,13 @@ func get_cell_summary(x: int, y: int) -> Dictionary:
 		"module_name": String(mod.get("name", "空位")),
 		"module_desc": String(mod.get("desc", "")),
 		"fixed": fixed_flags[i] == 1,
+		"toggleable": bool(mod.get("toggleable", false)),
+		"durability": module_durability[i],
+		"faulted": module_faulted[i] == 1,
+		"enabled": module_enabled[i] == 1,
+		"maint_cost": int(mod.get("maint_cost", 0)),
+		"fault_label": String(mod.get("fault_label", "")),
+		"fault_desc": String(mod.get("fault_desc", "")),
 		"temperature": temperature[i],
 		"light": light_level[i],
 		"humidity": humidity[i],
@@ -239,4 +351,5 @@ func get_cell_summary(x: int, y: int) -> Dictionary:
 		"crop_progress": crop_progress[i],
 		"crop_mature": (not cid.is_empty()) and crop_progress[i] >= 1.0,
 		"crop_frozen": (not cid.is_empty()) and temperature[i] < float(crop.get("min_temp", 4.0)),
+		"tended": planter_tended_timer[i] > 0.0,
 	}

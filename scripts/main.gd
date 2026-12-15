@@ -26,11 +26,13 @@ var _top_power_label: Label
 var _top_temp_label: Label
 var _top_res_label: Label
 var _top_comm_label: Label
+var _top_fault_label: Label
 var _comm_progress_bar: ProgressBar
 
 var _btn_pause: Button
 var _btn_1x: Button
 var _btn_2x: Button
+var _btn_schedule: Button
 var _btn_heat: Button
 var _btn_light: Button
 var _btn_hum: Button
@@ -42,6 +44,9 @@ var _tool_buttons: Dictionary = {}
 var _inspector_title: Label
 var _inspector_body: Label
 var _inspector_status_label: Label
+var _inspector_actions_row: HBoxContainer
+var _inspector_repair_btn: Button
+var _inspector_toggle_btn: Button
 var _inspector_crop_btn: Button
 
 var _crew_toggle_btn: Button
@@ -49,6 +54,11 @@ var _crew_title_label: Label
 var _crew_collapsed_summary: Label
 var _crew_list_box: VBoxContainer
 var _crew_cards: Array[Dictionary] = []
+
+var _schedule_panel: PanelContainer
+var _schedule_slot_lbl: Label
+var _schedule_col_headers: Array[Label] = []
+var _schedule_cells: Array = [] # [crew_idx][slot_idx] -> Button
 
 var _legend_panel: PanelContainer
 var _legend_title: Label
@@ -84,6 +94,8 @@ func _ready() -> void:
 	sim.state_changed.connect(_on_sim_state_changed)
 	sim.harvest_happened.connect(_on_harvest_sfx)
 	sim.day_changed.connect(_on_day_sfx)
+	sim.module_faulted.connect(_on_module_faulted_sfx)
+	sim.module_repaired.connect(_on_module_repaired_sfx)
 	sim.toast_message.connect(_show_toast)
 	sim.outcome_changed.connect(_on_outcome_changed)
 
@@ -194,7 +206,14 @@ func _unhandled_input(event: InputEvent) -> void:
 				_refresh_hud()
 				_publish_web_state()
 				get_viewport().set_input_as_handled()
-			KEY_ESCAPE, KEY_0:
+			KEY_ESCAPE:
+				if _schedule_panel != null and _schedule_panel.visible:
+					toggle_schedule_panel()
+				else:
+					_select_tool("inspect")
+					sfx.play("select")
+					_publish_web_state()
+			KEY_0:
 				_select_tool("inspect")
 				sfx.play("select")
 				_publish_web_state()
@@ -234,6 +253,12 @@ func _unhandled_input(event: InputEvent) -> void:
 				toggle_overlay(GreenhouseView.OVERLAY_HUMIDITY)
 			KEY_O:
 				toggle_overlay(GreenhouseView.OVERLAY_CO2)
+			KEY_J:
+				toggle_schedule_panel()
+			KEY_F:
+				_repair_selected_module()
+			KEY_E:
+				_toggle_selected_module()
 			KEY_V:
 				_cycle_selected_planter_crop()
 			KEY_TAB:
@@ -264,10 +289,15 @@ func _zoom_camera(factor: float) -> void:
 func _on_grid_left_click(cell: Vector2i) -> void:
 	if not sim.grid.in_bounds(cell.x, cell.y):
 		return
+	var was_selected := (view.selected_cell == cell)
 	view.selected_cell = cell
 	if view.active_tool == "inspect":
 		var info := sim.grid.get_cell_summary(cell.x, cell.y)
-		if bool(info.get("crop_mature", false)):
+		if bool(info.get("faulted", false)) and was_selected:
+			var rres := sim.try_repair_module(cell.x, cell.y, false)
+			if not bool(rres.get("ok", false)):
+				sfx.play("error")
+		elif bool(info.get("crop_mature", false)):
 			var res := sim.try_harvest(cell.x, cell.y)
 			if not bool(res.get("ok", false)):
 				sfx.play("error")
@@ -308,6 +338,41 @@ func toggle_overlay(mode: String) -> String:
 	_refresh_hud()
 	_publish_web_state()
 	return new_mode
+
+
+func toggle_schedule_panel() -> bool:
+	if _schedule_panel == null:
+		return false
+	_schedule_panel.visible = not _schedule_panel.visible
+	sfx.play("toggle")
+	_refresh_hud()
+	_publish_web_state()
+	return _schedule_panel.visible
+
+
+func _repair_selected_module() -> void:
+	var cell := view.selected_cell
+	if not sim.grid.in_bounds(cell.x, cell.y):
+		cell = view.hover_cell
+	if not sim.grid.in_bounds(cell.x, cell.y):
+		return
+	var res := sim.try_repair_module(cell.x, cell.y, false)
+	if not bool(res.get("ok", false)):
+		sfx.play("error")
+	_refresh_hud()
+	_publish_web_state()
+
+
+func _toggle_selected_module() -> void:
+	var cell := view.selected_cell
+	if not sim.grid.in_bounds(cell.x, cell.y):
+		cell = view.hover_cell
+	if not sim.grid.in_bounds(cell.x, cell.y):
+		return
+	var res := sim.toggle_module_enabled(cell.x, cell.y)
+	sfx.play("toggle" if bool(res.get("ok", false)) else "error")
+	_refresh_hud()
+	_publish_web_state()
 
 
 func _cycle_selected_planter_crop() -> void:
@@ -367,6 +432,14 @@ func _on_day_sfx(_new_day: int) -> void:
 	sfx.play("day")
 
 
+func _on_module_faulted_sfx(_cell: Vector2i, _module_name: String, _fault_label: String) -> void:
+	sfx.play("fault")
+
+
+func _on_module_repaired_sfx(_cell: Vector2i, _module_name: String) -> void:
+	sfx.play("repair")
+
+
 func _on_outcome_changed(outcome: String, reason: String) -> void:
 	if _outcome_overlay == null:
 		return
@@ -376,6 +449,8 @@ func _on_outcome_changed(outcome: String, reason: String) -> void:
 	_outcome_overlay.visible = true
 	if _pause_overlay != null:
 		_pause_overlay.visible = false
+	if _schedule_panel != null:
+		_schedule_panel.visible = false
 	if outcome == "victory":
 		_outcome_title.text = "求救信号已接通 · 生存胜利"
 		_outcome_title.add_theme_color_override("font_color", Color(0.45, 0.96, 0.62))
@@ -384,8 +459,8 @@ func _on_outcome_changed(outcome: String, reason: String) -> void:
 		_outcome_title.text = "冰原温室站失联 · 本局失败"
 		_outcome_title.add_theme_color_override("font_color", Color(1.0, 0.45, 0.40))
 		sfx.play("error")
-	_outcome_body.text = "%s\n\n存活天数：第 %d/%d 天 ｜ 幸存队员：%d/4\n通讯进度：%.0f%% ｜ 累计收获：%d 次" % [
-		reason, sim.day, sim.target_days, sim.alive_crew_count, sim.comm_repair_pct, sim.total_harvested
+	_outcome_body.text = "%s\n\n存活天数：第 %d/%d 天 ｜ 幸存队员：%d/4\n通讯进度：%.0f%% ｜ 累计收获：%d 次 ｜ 检修：%d 次" % [
+		reason, sim.day, sim.target_days, sim.alive_crew_count, sim.comm_repair_pct, sim.total_harvested, sim.total_repairs
 	]
 	_publish_web_state()
 
@@ -433,6 +508,20 @@ func _style_button(btn: Button, accent: Color = Color(0.36, 0.78, 0.98, 0.85), p
 	btn.focus_mode = Control.FOCUS_NONE
 
 
+func _duty_color(duty_id: String) -> Color:
+	match duty_id:
+		"farm":
+			return Color(0.22, 0.62, 0.36)
+		"cook":
+			return Color(0.76, 0.46, 0.18)
+		"repair":
+			return Color(0.22, 0.50, 0.78)
+		"comm":
+			return Color(0.50, 0.38, 0.78)
+		_:
+			return Color(0.28, 0.42, 0.52)
+
+
 func _build_hud() -> void:
 	_ui_root = Control.new()
 	_ui_root.set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -448,17 +537,17 @@ func _build_hud() -> void:
 	_top_panel.offset_right = -10
 	_top_panel.offset_top = 8
 	_top_panel.offset_bottom = 58
-	_top_panel.add_theme_stylebox_override("panel", _make_panel_style(Color(0.06, 0.11, 0.18, 0.93), Color(0.30, 0.56, 0.76, 0.82), 8, 10, 5))
+	_top_panel.add_theme_stylebox_override("panel", _make_panel_style(Color(0.06, 0.11, 0.18, 0.93), Color(0.30, 0.56, 0.76, 0.82), 8, 8, 5))
 	_ui_root.add_child(_top_panel)
 
 	var top_hbox := HBoxContainer.new()
-	top_hbox.add_theme_constant_override("separation", 10)
+	top_hbox.add_theme_constant_override("separation", 7)
 	top_hbox.alignment = BoxContainer.ALIGNMENT_CENTER
 	_top_panel.add_child(top_hbox)
 
 	var brand := Label.new()
 	brand.text = "冰原暖房"
-	brand.add_theme_font_size_override("font_size", 16)
+	brand.add_theme_font_size_override("font_size", 15)
 	brand.add_theme_color_override("font_color", Color(0.58, 0.90, 1.0))
 	top_hbox.add_child(brand)
 
@@ -472,7 +561,7 @@ func _build_hud() -> void:
 	_slot_progress_bar.min_value = 0.0
 	_slot_progress_bar.max_value = 100.0
 	_slot_progress_bar.show_percentage = false
-	_slot_progress_bar.custom_minimum_size = Vector2(138, 4)
+	_slot_progress_bar.custom_minimum_size = Vector2(124, 4)
 	_slot_progress_bar.add_theme_stylebox_override("background", _make_bar_style(Color(0.12, 0.18, 0.26, 0.95), 2))
 	_slot_progress_bar.add_theme_stylebox_override("fill", _make_bar_style(Color(0.94, 0.86, 0.44, 0.95), 2))
 	day_vbox.add_child(_slot_progress_bar)
@@ -480,9 +569,9 @@ func _build_hud() -> void:
 
 	# Power with icon
 	var pwr_box := HBoxContainer.new()
-	pwr_box.add_theme_constant_override("separation", 4)
+	pwr_box.add_theme_constant_override("separation", 3)
 	pwr_box.alignment = BoxContainer.ALIGNMENT_CENTER
-	var pwr_ico := _make_icon_rect("res://assets/icons/ico_power.png", 16, Color(0.52, 0.92, 1.0))
+	var pwr_ico := _make_icon_rect("res://assets/icons/ico_power.png", 15, Color(0.52, 0.92, 1.0))
 	pwr_ico.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	pwr_box.add_child(pwr_ico)
 	_top_power_label = _make_stat_label(Color(0.52, 0.92, 1.0))
@@ -495,11 +584,15 @@ func _build_hud() -> void:
 	_top_res_label = _make_stat_label(Color(0.60, 0.96, 0.68))
 	top_hbox.add_child(_top_res_label)
 
+	_top_fault_label = _make_stat_label(Color(1.0, 0.42, 0.36))
+	_top_fault_label.visible = false
+	top_hbox.add_child(_top_fault_label)
+
 	# Comm progress block with icon + progress bar
 	var comm_box := HBoxContainer.new()
-	comm_box.add_theme_constant_override("separation", 5)
+	comm_box.add_theme_constant_override("separation", 4)
 	comm_box.alignment = BoxContainer.ALIGNMENT_CENTER
-	var sig_ico := _make_icon_rect("res://assets/icons/ico_signal.png", 16, Color(0.84, 0.78, 1.0))
+	var sig_ico := _make_icon_rect("res://assets/icons/ico_signal.png", 15, Color(0.84, 0.78, 1.0))
 	sig_ico.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	comm_box.add_child(sig_ico)
 	var comm_vbox := VBoxContainer.new()
@@ -511,7 +604,7 @@ func _build_hud() -> void:
 	_comm_progress_bar.min_value = 0.0
 	_comm_progress_bar.max_value = 100.0
 	_comm_progress_bar.show_percentage = false
-	_comm_progress_bar.custom_minimum_size = Vector2(88, 5)
+	_comm_progress_bar.custom_minimum_size = Vector2(78, 5)
 	_comm_progress_bar.add_theme_stylebox_override("background", _make_bar_style(Color(0.12, 0.16, 0.28, 0.95), 2))
 	_comm_progress_bar.add_theme_stylebox_override("fill", _make_bar_style(Color(0.62, 0.74, 1.0, 0.98), 2))
 	comm_vbox.add_child(_comm_progress_bar)
@@ -522,23 +615,25 @@ func _build_hud() -> void:
 	spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	top_hbox.add_child(spacer)
 
-	_btn_heat = _make_action_btn("热[H]", "", true, func(): toggle_overlay(GreenhouseView.OVERLAY_THERMAL), 52)
-	_btn_light = _make_action_btn("光[L]", "", true, func(): toggle_overlay(GreenhouseView.OVERLAY_LIGHT), 52)
-	_btn_hum = _make_action_btn("湿[U]", "", true, func(): toggle_overlay(GreenhouseView.OVERLAY_HUMIDITY), 52)
-	_btn_co2 = _make_action_btn("碳[O]", "", true, func(): toggle_overlay(GreenhouseView.OVERLAY_CO2), 52)
+	_btn_schedule = _make_action_btn("排班[J]", "res://assets/icons/ico_schedule.png", true, func(): toggle_schedule_panel(), 74)
+	_btn_schedule.tooltip_text = "打开/关闭 4 名队员分时排班表（快捷键 J）"
+	_btn_heat = _make_action_btn("热[H]", "", true, func(): toggle_overlay(GreenhouseView.OVERLAY_THERMAL), 46)
+	_btn_light = _make_action_btn("光[L]", "", true, func(): toggle_overlay(GreenhouseView.OVERLAY_LIGHT), 46)
+	_btn_hum = _make_action_btn("湿[U]", "", true, func(): toggle_overlay(GreenhouseView.OVERLAY_HUMIDITY), 46)
+	_btn_co2 = _make_action_btn("碳[O]", "", true, func(): toggle_overlay(GreenhouseView.OVERLAY_CO2), 46)
 	_btn_heat.tooltip_text = "切换温度热力层（快捷键 H）"
 	_btn_light.tooltip_text = "切换光照分布层（快捷键 L）"
 	_btn_hum.tooltip_text = "切换空气湿度层（快捷键 U）"
 	_btn_co2.tooltip_text = "切换二氧化碳浓度层（快捷键 O）"
-	_btn_mute = _make_action_btn("音效", "res://assets/icons/ico_audio_on.png", false, func(): _toggle_mute(), 66)
+	_btn_mute = _make_action_btn("音效", "res://assets/icons/ico_audio_on.png", false, func(): _toggle_mute(), 60)
 	var btn_reset := _make_action_btn("重置", "res://assets/icons/ico_return.png", false, func():
 		sim.reset()
 		_show_toast("温室站已重置至第 1 天", false)
 		sfx.play("click")
 		_refresh_hud()
 		_publish_web_state()
-	, 66)
-	for b in [_btn_heat, _btn_light, _btn_hum, _btn_co2, _btn_mute, btn_reset]:
+	, 60)
+	for b in [_btn_schedule, _btn_heat, _btn_light, _btn_hum, _btn_co2, _btn_mute, btn_reset]:
 		top_hbox.add_child(b)
 
 	# --- 2. RIGHT SIDE STACK (INSPECTOR + COLLAPSIBLE CREW PANEL) ---
@@ -546,10 +641,10 @@ func _build_hud() -> void:
 	_right_vbox.anchor_left = 1.0
 	_right_vbox.anchor_right = 1.0
 	_right_vbox.anchor_top = 0.0
-	_right_vbox.offset_left = -258
+	_right_vbox.offset_left = -268
 	_right_vbox.offset_right = -10
 	_right_vbox.offset_top = 66
-	_right_vbox.offset_bottom = 618
+	_right_vbox.offset_bottom = 626
 	_right_vbox.add_theme_constant_override("separation", 8)
 	_right_vbox.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_ui_root.add_child(_right_vbox)
@@ -581,8 +676,22 @@ func _build_hud() -> void:
 	_inspector_status_label.visible = false
 	insp_vbox.add_child(_inspector_status_label)
 
+	_inspector_actions_row = HBoxContainer.new()
+	_inspector_actions_row.add_theme_constant_override("separation", 5)
+	_inspector_actions_row.visible = false
+	insp_vbox.add_child(_inspector_actions_row)
+
+	_inspector_repair_btn = _make_action_btn("检修[F]", "res://assets/icons/ico_wrench.png", false, func(): _repair_selected_module(), 110)
+	_inspector_repair_btn.custom_minimum_size = Vector2(114, 26)
+	_inspector_repair_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_inspector_actions_row.add_child(_inspector_repair_btn)
+
+	_inspector_toggle_btn = _make_action_btn("停机[E]", "res://assets/icons/ico_gear.png", false, func(): _toggle_selected_module(), 84)
+	_inspector_toggle_btn.custom_minimum_size = Vector2(88, 26)
+	_inspector_actions_row.add_child(_inspector_toggle_btn)
+
 	_inspector_crop_btn = _make_action_btn("切换本架作物 [V]", "res://assets/icons/ico_wrench.png", false, func(): _cycle_selected_planter_crop(), 160)
-	_inspector_crop_btn.custom_minimum_size = Vector2(160, 26)
+	_inspector_crop_btn.custom_minimum_size = Vector2(160, 25)
 	_inspector_crop_btn.visible = false
 	insp_vbox.add_child(_inspector_crop_btn)
 
@@ -596,20 +705,24 @@ func _build_hud() -> void:
 	crew_panel.add_child(crew_vbox)
 
 	var crew_hdr_row := HBoxContainer.new()
-	crew_hdr_row.add_theme_constant_override("separation", 6)
+	crew_hdr_row.add_theme_constant_override("separation", 5)
 	crew_vbox.add_child(crew_hdr_row)
 
 	crew_hdr_row.add_child(_make_icon_rect("res://assets/icons/ico_crew.png", 16, Color(0.66, 0.90, 1.0)))
 
 	_crew_title_label = Label.new()
-	_crew_title_label.text = "队员详情 (4/4)"
+	_crew_title_label.text = "队员排班 (4/4)"
 	_crew_title_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_crew_title_label.add_theme_font_size_override("font_size", 13)
 	_crew_title_label.add_theme_color_override("font_color", Color(0.66, 0.90, 1.0))
 	crew_hdr_row.add_child(_crew_title_label)
 
-	_crew_toggle_btn = _make_action_btn("收起", "res://assets/icons/ico_arrow_up.png", false, func(): toggle_crew_collapsed(), 66)
-	_crew_toggle_btn.custom_minimum_size = Vector2(66, 24)
+	var crew_sched_btn := _make_action_btn("排班", "res://assets/icons/ico_schedule.png", false, func(): toggle_schedule_panel(), 54)
+	crew_sched_btn.custom_minimum_size = Vector2(54, 24)
+	crew_hdr_row.add_child(crew_sched_btn)
+
+	_crew_toggle_btn = _make_action_btn("收起", "res://assets/icons/ico_arrow_up.png", false, func(): toggle_crew_collapsed(), 58)
+	_crew_toggle_btn.custom_minimum_size = Vector2(58, 24)
 	_crew_toggle_btn.tooltip_text = "折叠或展开队员状态详情（快捷键 Tab）"
 	crew_hdr_row.add_child(_crew_toggle_btn)
 
@@ -630,6 +743,9 @@ func _build_hud() -> void:
 		var card := _build_crew_card(i, cdef)
 		_crew_list_box.add_child(card["panel"])
 		_crew_cards.append(card)
+
+	# --- 2B. CREW SHIFT SCHEDULE PANEL (M1-4, toggled with J) ---
+	_build_schedule_panel()
 
 	# --- 3. OVERLAY LEGEND BAR (BOTTOM-LEFT) ---
 	_legend_panel = PanelContainer.new()
@@ -941,10 +1057,180 @@ func _build_hud() -> void:
 	hvbox.add_child(_hover_card_status)
 
 
+func _build_schedule_panel() -> void:
+	_schedule_panel = PanelContainer.new()
+	_schedule_panel.anchor_left = 0.5
+	_schedule_panel.anchor_right = 0.5
+	_schedule_panel.anchor_top = 0.5
+	_schedule_panel.anchor_bottom = 0.5
+	_schedule_panel.offset_left = -360
+	_schedule_panel.offset_right = 240
+	_schedule_panel.offset_top = -175
+	_schedule_panel.offset_bottom = 170
+	_schedule_panel.z_index = 30
+	_schedule_panel.add_theme_stylebox_override("panel", _make_panel_style(Color(0.05, 0.10, 0.17, 0.97), Color(0.45, 0.82, 0.98, 0.92), 10, 14, 10))
+	_schedule_panel.visible = false
+	_ui_root.add_child(_schedule_panel)
+
+	var svbox := VBoxContainer.new()
+	svbox.add_theme_constant_override("separation", 8)
+	_schedule_panel.add_child(svbox)
+
+	var hdr := HBoxContainer.new()
+	hdr.add_theme_constant_override("separation", 8)
+	svbox.add_child(hdr)
+
+	hdr.add_child(_make_icon_rect("res://assets/icons/ico_schedule.png", 18, Color(0.58, 0.90, 1.0)))
+	var title := Label.new()
+	title.text = "队员分时排班系统 [J]"
+	title.add_theme_font_size_override("font_size", 16)
+	title.add_theme_color_override("font_color", Color(0.68, 0.92, 1.0))
+	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	hdr.add_child(title)
+
+	_schedule_slot_lbl = Label.new()
+	_schedule_slot_lbl.text = "当前时段：清晨"
+	_schedule_slot_lbl.add_theme_font_size_override("font_size", 12)
+	_schedule_slot_lbl.add_theme_color_override("font_color", Color(1.0, 0.90, 0.44))
+	hdr.add_child(_schedule_slot_lbl)
+
+	var close_btn := _make_action_btn("关闭 [J]", "", false, func(): toggle_schedule_panel(), 70)
+	close_btn.custom_minimum_size = Vector2(70, 26)
+	hdr.add_child(close_btn)
+
+	var grid_box := GridContainer.new()
+	grid_box.columns = 5
+	grid_box.add_theme_constant_override("h_separation", 8)
+	grid_box.add_theme_constant_override("v_separation", 8)
+	svbox.add_child(grid_box)
+
+	var h0 := Label.new()
+	h0.text = "队员 / 专长"
+	h0.custom_minimum_size = Vector2(150, 24)
+	h0.add_theme_font_size_override("font_size", 12)
+	h0.add_theme_color_override("font_color", Color(0.76, 0.88, 0.98))
+	grid_box.add_child(h0)
+
+	_schedule_col_headers.clear()
+	var slot_titles := ["清晨", "白昼", "黄昏", "寒夜"]
+	for s_i in range(4):
+		var sh := Label.new()
+		sh.text = slot_titles[s_i]
+		sh.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		sh.custom_minimum_size = Vector2(96, 24)
+		sh.add_theme_font_size_override("font_size", 13)
+		sh.add_theme_color_override("font_color", Color(0.84, 0.92, 1.0))
+		grid_box.add_child(sh)
+		_schedule_col_headers.append(sh)
+
+	_schedule_cells.clear()
+	for c_i in range(config_loader.crew_defs.size()):
+		var cdef: Dictionary = config_loader.crew_defs[c_i]
+		var name_box := HBoxContainer.new()
+		name_box.add_theme_constant_override("separation", 6)
+		name_box.custom_minimum_size = Vector2(150, 38)
+		name_box.add_child(_make_icon_rect(String(cdef.get("sprite", "")), 22, Color.WHITE))
+		var spec_id := String(cdef.get("specialty", "farm"))
+		var nlbl := Label.new()
+		nlbl.text = "%s\n专长:%s" % [String(cdef.get("name", "队员")), sim.get_duty_label(spec_id)]
+		nlbl.add_theme_font_size_override("font_size", 11)
+		nlbl.add_theme_color_override("font_color", Color(0.92, 0.96, 1.0))
+		name_box.add_child(nlbl)
+		grid_box.add_child(name_box)
+
+		var row_btns: Array[Button] = []
+		for s_i in range(4):
+			var cell_btn := Button.new()
+			cell_btn.custom_minimum_size = Vector2(96, 36)
+			cell_btn.focus_mode = Control.FOCUS_NONE
+			var ci := c_i
+			var si := s_i
+			cell_btn.pressed.connect(func():
+				var new_d := sim.cycle_crew_schedule(ci, si)
+				var nm := String(sim.crew_agents[ci].get("name", "队员"))
+				_show_toast("%s · %s 班次改为：%s" % [nm, slot_titles[si], sim.get_duty_label(new_d)], false)
+				sfx.play("click")
+				_refresh_hud()
+				_publish_web_state()
+			)
+			grid_box.add_child(cell_btn)
+			row_btns.append(cell_btn)
+		_schedule_cells.append(row_btns)
+
+	var footer := HBoxContainer.new()
+	footer.add_theme_constant_override("separation", 8)
+	svbox.add_child(footer)
+
+	var hint := Label.new()
+	hint.text = "点击班次切换（农耕/炊事/维修/通讯/休整）· ★专长+35%"
+	hint.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	hint.add_theme_font_size_override("font_size", 11)
+	hint.add_theme_color_override("font_color", Color(0.74, 0.86, 0.96))
+	footer.add_child(hint)
+
+	var p_bal := _make_action_btn("均衡默认", "", false, func():
+		sim.apply_schedule_preset("balanced")
+		sfx.play("click")
+		_refresh_hud()
+		_publish_web_state()
+	, 72)
+	var p_rep := _make_action_btn("紧急抢修", "", false, func():
+		sim.apply_schedule_preset("emergency_repair")
+		sfx.play("click")
+		_refresh_hud()
+		_publish_web_state()
+	, 72)
+	var p_com := _make_action_btn("全员通讯", "", false, func():
+		sim.apply_schedule_preset("all_comm")
+		sfx.play("click")
+		_refresh_hud()
+		_publish_web_state()
+	, 72)
+	for pb in [p_bal, p_rep, p_com]:
+		pb.custom_minimum_size = Vector2(72, 28)
+		footer.add_child(pb)
+
+
+func _refresh_schedule_panel() -> void:
+	if _schedule_panel == null or not _schedule_panel.visible or sim == null:
+		return
+	var cur_slot := sim.slot_index % maxi(sim.slots.size(), 1)
+	var slot_name := String(sim.get_current_slot().get("name", "清晨"))
+	_schedule_slot_lbl.text = "当前时段：第%d天 · %s" % [sim.day, slot_name]
+
+	var slot_titles := ["清晨", "白昼", "黄昏", "寒夜"]
+	for s_i in range(mini(_schedule_col_headers.size(), 4)):
+		var lbl := _schedule_col_headers[s_i]
+		if s_i == cur_slot:
+			lbl.text = "▶ %s" % slot_titles[s_i]
+			lbl.add_theme_color_override("font_color", Color(1.0, 0.90, 0.40))
+		else:
+			lbl.text = slot_titles[s_i]
+			lbl.add_theme_color_override("font_color", Color(0.76, 0.86, 0.96))
+
+	for c_i in range(mini(_schedule_cells.size(), sim.crew_agents.size())):
+		var row_btns: Array = _schedule_cells[c_i]
+		var spec := String(sim.crew_agents[c_i].get("specialty", ""))
+		for s_i in range(mini(row_btns.size(), 4)):
+			var btn: Button = row_btns[s_i]
+			var duty_id := sim.get_crew_schedule(c_i, s_i)
+			var d_lbl := sim.get_duty_label(duty_id)
+			var star := "★" if duty_id == spec else ""
+			btn.text = "%s%s" % [d_lbl, star]
+			var base_c := _duty_color(duty_id)
+			var bg := Color(base_c.r * 0.45, base_c.g * 0.45, base_c.b * 0.45, 0.94)
+			var border := Color(1.0, 0.88, 0.36, 0.98) if s_i == cur_slot else Color(base_c.r, base_c.g, base_c.b, 0.88)
+			btn.add_theme_stylebox_override("normal", _make_panel_style(bg, border, 6, 6, 4))
+			btn.add_theme_stylebox_override("hover", _make_panel_style(bg.lightened(0.18), Color(1.0, 0.94, 0.58, 1.0), 6, 6, 4))
+			btn.add_theme_stylebox_override("pressed", _make_panel_style(bg.lightened(0.28), Color(1.0, 0.94, 0.58, 1.0), 6, 6, 4))
+			btn.add_theme_color_override("font_color", Color(0.97, 0.99, 1.0))
+			btn.add_theme_font_size_override("font_size", 12)
+
+
 func _build_crew_card(crew_idx: int, cdef: Dictionary) -> Dictionary:
 	var btn := Button.new()
 	btn.focus_mode = Control.FOCUS_NONE
-	btn.custom_minimum_size = Vector2(224, 62)
+	btn.custom_minimum_size = Vector2(236, 68)
 	btn.add_theme_stylebox_override("normal", _make_panel_style(Color(0.08, 0.14, 0.22, 0.85), Color(0.24, 0.42, 0.58, 0.55), 6, 6, 4))
 	btn.add_theme_stylebox_override("hover", _make_panel_style(Color(0.12, 0.20, 0.30, 0.95), Color(0.46, 0.82, 0.98, 0.88), 6, 6, 4))
 	btn.add_theme_stylebox_override("pressed", _make_panel_style(Color(0.14, 0.26, 0.38, 0.95), Color(0.98, 0.86, 0.36, 0.95), 6, 6, 4))
@@ -956,7 +1242,7 @@ func _build_crew_card(crew_idx: int, cdef: Dictionary) -> Dictionary:
 	outer.offset_right = -6
 	outer.offset_top = 4
 	outer.offset_bottom = -4
-	outer.add_theme_constant_override("separation", 3)
+	outer.add_theme_constant_override("separation", 2)
 	outer.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	btn.add_child(outer)
 
@@ -982,6 +1268,13 @@ func _build_crew_card(crew_idx: int, cdef: Dictionary) -> Dictionary:
 	duty_lbl.add_theme_color_override("font_color", Color(0.58, 0.90, 1.0))
 	top_row.add_child(duty_lbl)
 
+	var detail_lbl := Label.new()
+	detail_lbl.text = "班次：维修 · 就位中"
+	detail_lbl.add_theme_font_size_override("font_size", 10)
+	detail_lbl.add_theme_color_override("font_color", Color(0.74, 0.86, 0.96))
+	detail_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	outer.add_child(detail_lbl)
+
 	var bars_row := HBoxContainer.new()
 	bars_row.add_theme_constant_override("separation", 6)
 	bars_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -998,6 +1291,7 @@ func _build_crew_card(crew_idx: int, cdef: Dictionary) -> Dictionary:
 		"panel": btn,
 		"name_lbl": name_lbl,
 		"duty_lbl": duty_lbl,
+		"detail_lbl": detail_lbl,
 		"hunger": h_pack,
 		"warmth": w_pack,
 		"morale": m_pack,
@@ -1165,6 +1459,8 @@ func _is_pointer_over_hud(pos: Vector2) -> bool:
 		return true
 	if _legend_panel != null and _legend_panel.visible and _legend_panel.get_global_rect().has_point(pos):
 		return true
+	if _schedule_panel != null and _schedule_panel.visible and _schedule_panel.get_global_rect().has_point(pos):
+		return true
 	return false
 
 
@@ -1202,10 +1498,11 @@ func compute_hover_info(cell: Vector2i, tool_id: String) -> Dictionary:
 		var cost := int(mod.get("cost", 0))
 		var p_use := int(round(float(mod.get("power_use", 0.0))))
 		var bat := int(round(float(mod.get("battery_cap", 0.0))))
+		var m_cost := int(mod.get("maint_cost", 0))
 		var p_txt := "+%dWh 储能" % bat if bat > 0 else "耗电 %dW" % p_use
 		var title := "建造 %s · (%d, %d)" % [String(mod.get("name", tool_id)), cell.x, cell.y]
-		var body := "成本：%d 建材（现有 %d）｜ %s\n格温：%.1f℃ ｜ 光照 %d%%" % [
-			cost, sim.materials, p_txt, float(info["temperature"]), int(round(float(info["light"])))
+		var body := "成本：%d 建材（现有 %d）｜ %s ｜ 检修 %d材\n格温：%.1f℃ ｜ 光照 %d%% ｜ 湿度 %d%%" % [
+			cost, sim.materials, p_txt, m_cost, float(info["temperature"]), int(round(float(info["light"]))), int(round(float(info["humidity"])))
 		]
 		if ok:
 			return {
@@ -1221,17 +1518,26 @@ func compute_hover_info(cell: Vector2i, tool_id: String) -> Dictionary:
 			"status_col": Color(1.0, 0.44, 0.40),
 		}
 
-	# Inspect mode: show compact hover card over modules or mature crops
+	# Inspect mode: show compact hover card over modules
 	var mid := String(info.get("module_id", ""))
 	if mid.is_empty():
 		return {"visible": false, "blocked": false, "reason": "", "title": "", "body": "", "status": "", "status_col": Color.WHITE}
+	var dur := int(round(float(info.get("durability", 100.0))))
+	var is_fixed := bool(info.get("fixed", false))
 	var ititle := "%s · (%d, %d)" % [String(info["module_name"]), cell.x, cell.y]
-	var ibody := "温 %.1f℃ ｜ 光 %d%% ｜ 湿 %d%% ｜ CO2 %d" % [
-		float(info["temperature"]), int(round(float(info["light"]))), int(round(float(info["humidity"]))), int(round(float(info["co2"])))
+	var dur_txt := "固定设施" if is_fixed else "耐久 %d%%" % dur
+	var ibody := "温 %.1f℃ ｜ 光 %d%% ｜ 湿 %d%% ｜ %s" % [
+		float(info["temperature"]), int(round(float(info["light"]))), int(round(float(info["humidity"]))), dur_txt
 	]
 	var istatus := String(info.get("module_desc", ""))
 	var scol := Color(0.76, 0.90, 1.0)
-	if not String(info["crop_id"]).is_empty():
+	if bool(info.get("faulted", false)):
+		istatus = "故障（%s）：按 F 或双击抢修（-%d 建材）" % [String(info.get("fault_label", "停机")), sim.get_repair_cost(cell.x, cell.y, false)]
+		scol = Color(1.0, 0.42, 0.36)
+	elif not bool(info.get("enabled", true)):
+		istatus = "已手动停机节能 · 按 E 重新启用"
+		scol = Color(0.70, 0.80, 0.92)
+	elif not String(info["crop_id"]).is_empty():
 		var pct := int(round(float(info["crop_progress"]) * 100.0))
 		if bool(info["crop_mature"]):
 			istatus = "作物 %s 已成熟，左键点击收获！" % String(info["crop_name"])
@@ -1240,7 +1546,8 @@ func compute_hover_info(cell: Vector2i, tool_id: String) -> Dictionary:
 			istatus = "作物 %s 低温休眠（需增温）" % String(info["crop_name"])
 			scol = Color(0.54, 0.84, 1.0)
 		else:
-			istatus = "作物 %s 生长中 %d%%" % [String(info["crop_name"]), pct]
+			var tend_tag := " · 照料+35%" if bool(info.get("tended", false)) else ""
+			istatus = "作物 %s 生长中 %d%%%s" % [String(info["crop_name"]), pct, tend_tag]
 			scol = Color(0.50, 0.94, 0.64)
 	return {"visible": true, "blocked": false, "reason": "", "title": ititle, "body": ibody, "status": istatus, "status_col": scol}
 
@@ -1258,8 +1565,8 @@ func _refresh_hover_card() -> void:
 		var border := Color(0.45, 0.82, 0.98, 0.92)
 		if _hovered_dock_id == "inspect":
 			title = "检视模式 [Esc]"
-			body = "查看任意温室格的温度、光照、湿度与模块属性。"
-			status = "左键点击成熟作物可直接收获"
+			body = "查看温室格微气候与模块耐久；选中后可按 F 检修、E 启停、V 换种。"
+			status = "左键点击成熟作物收获 · 双击故障模块抢修"
 		elif _hovered_dock_id == "demolish":
 			title = "拆除模式 [X]"
 			body = "拆除已建造的温室模块以腾出空间或缓解电力过载。"
@@ -1293,6 +1600,7 @@ func _refresh_hover_card() -> void:
 				var l_rad := int(mod.get("light_radius", 0))
 				var bat := int(round(float(mod.get("battery_cap", 0.0))))
 				var hum := int(round(float(mod.get("humidity_delta", 0.0))))
+				var m_cost := int(mod.get("maint_cost", 0))
 				var spec_parts: Array[String] = []
 				if p_use > 0:
 					spec_parts.append("耗电 %dW" % p_use)
@@ -1304,6 +1612,8 @@ func _refresh_hover_card() -> void:
 					spec_parts.append("光照 +%.0f%%（半径%d）" % [l_out, l_rad])
 				if hum != 0:
 					spec_parts.append("湿度 %+d%%" % hum)
+				if m_cost > 0:
+					spec_parts.append("维护 %d材" % m_cost)
 				title = "%s [%s] · 成本 %d 建材" % [String(mod.get("name", _hovered_dock_id)), String(mod.get("hotkey", "")), cost]
 				body = "%s\n%s" % [" ｜ ".join(spec_parts), String(mod.get("desc", ""))]
 				if sim.materials >= cost:
@@ -1345,7 +1655,7 @@ func _refresh_hover_card() -> void:
 	var sz := _hover_card.get_combined_minimum_size()
 	var tx := _mouse_screen_pos.x + 18.0
 	var ty := _mouse_screen_pos.y + 18.0
-	if tx + sz.x > vp2.x - 266.0:
+	if tx + sz.x > vp2.x - 276.0:
 		tx = _mouse_screen_pos.x - sz.x - 16.0
 	if ty + sz.y > vp2.y - 96.0:
 		ty = _mouse_screen_pos.y - sz.y - 14.0
@@ -1378,7 +1688,7 @@ func _refresh_hud() -> void:
 	_top_power_label.text = "%.0f/%.0fW(%s) 蓄%d%%%s" % [sim.power_use, sim.power_gen, net_str, bat_pct, brown_tag]
 	_top_power_label.add_theme_color_override("font_color", Color(1.0, 0.42, 0.36) if sim.is_brownout else Color(0.52, 0.92, 1.0))
 
-	_top_temp_label.text = "均温 %.1f℃" % sim.avg_indoor_temp
+	_top_temp_label.text = "均%.1f℃" % sim.avg_indoor_temp
 	if sim.avg_indoor_temp < 8.0:
 		_top_temp_label.add_theme_color_override("font_color", Color(0.46, 0.84, 1.0))
 	elif sim.avg_indoor_temp > 26.0:
@@ -1386,16 +1696,24 @@ func _refresh_hud() -> void:
 	else:
 		_top_temp_label.add_theme_color_override("font_color", Color(1.0, 0.78, 0.44))
 
-	_top_res_label.text = "建材%d · 口粮%d · 作物%d(熟%d)" % [sim.materials, sim.food, sim.active_planters, sim.mature_planters]
-	_top_comm_label.text = "通讯%.0f%% · 员%d/4" % [sim.comm_repair_pct, sim.alive_crew_count]
+	_top_res_label.text = "材%d 粮%d 热%d 水%d" % [sim.materials, sim.food, sim.hot_meals, int(round(sim.water))]
+	if sim.faulted_module_count > 0:
+		_top_fault_label.text = "故障%d!" % sim.faulted_module_count
+		_top_fault_label.visible = true
+	else:
+		_top_fault_label.visible = false
+
+	_top_comm_label.text = "通讯%.0f%%·员%d/4" % [sim.comm_repair_pct, sim.alive_crew_count]
 	_comm_progress_bar.value = sim.comm_repair_pct
 
-	# Overlay & speed buttons
+	# Overlay, schedule & speed buttons
+	_btn_schedule.button_pressed = (_schedule_panel != null and _schedule_panel.visible)
 	_btn_heat.button_pressed = (view.overlay_mode == GreenhouseView.OVERLAY_THERMAL)
 	_btn_light.button_pressed = (view.overlay_mode == GreenhouseView.OVERLAY_LIGHT)
 	_btn_hum.button_pressed = (view.overlay_mode == GreenhouseView.OVERLAY_HUMIDITY)
 	_btn_co2.button_pressed = (view.overlay_mode == GreenhouseView.OVERLAY_CO2)
 	_refresh_legend()
+	_refresh_schedule_panel()
 
 	var is_paused := sim.speed_scale <= 0.01
 	_btn_pause.button_pressed = is_paused
@@ -1407,12 +1725,12 @@ func _refresh_hud() -> void:
 		var show_pause := is_paused and sim.game_outcome == "playing"
 		_pause_overlay.visible = show_pause
 		if show_pause and _pause_sub_label != null:
-			_pause_sub_label.text = "第 %d/%d 天 · %s（室外 %d℃）｜ 通讯 %.0f%%\n暂停期间仍可检视温室格、切层或规划建造" % [
+			_pause_sub_label.text = "第 %d/%d 天 · %s（室外 %d℃）｜ 通讯 %.0f%%\n暂停期间仍可检视温室格、排班 [J] 或规划建造" % [
 				sim.day, sim.target_days, slot_name, int(round(outdoor)), sim.comm_repair_pct
 			]
 
 	# Collapsible Crew Panel
-	_crew_title_label.text = "队员详情 (%d/4)" % sim.alive_crew_count
+	_crew_title_label.text = "队员排班 (%d/4)" % sim.alive_crew_count
 	_crew_list_box.visible = not _crew_collapsed
 	_crew_collapsed_summary.visible = _crew_collapsed
 	_crew_toggle_btn.text = "展开" if _crew_collapsed else "收起"
@@ -1431,6 +1749,8 @@ func _refresh_hud() -> void:
 		var nm := String(ag.get("name", "队员"))
 		var role := String(ag.get("role", "值守"))
 		var st := String(ag.get("state", "巡检"))
+		var sched_lbl := sim.get_duty_label(String(ag.get("scheduled_duty", "farm")))
+		var det := String(ag.get("status_detail", ""))
 		var hu := float(ag.get("hunger", 0.0))
 		var wa := float(ag.get("warmth", 0.0))
 		var mo := float(ag.get("morale", 0.0))
@@ -1445,9 +1765,11 @@ func _refresh_hud() -> void:
 
 		var name_lbl: Label = card["name_lbl"]
 		var duty_lbl: Label = card["duty_lbl"]
+		var detail_lbl: Label = card["detail_lbl"]
 		name_lbl.text = "%s · %s" % [nm, role]
 		duty_lbl.text = "[已倒下]" if not alive else "[%s]" % st
 		duty_lbl.add_theme_color_override("font_color", Color(1.0, 0.42, 0.38) if not alive else Color(0.58, 0.90, 1.0))
+		detail_lbl.text = "班次:%s · %s" % [sched_lbl, det] if alive else "需要救援 · 已失能"
 
 		_update_mini_bar(card["hunger"], hu, alive)
 		_update_mini_bar(card["warmth"], wa, alive)
@@ -1467,13 +1789,12 @@ func _refresh_hud() -> void:
 
 	# Inspector Panel content
 	var cell := view.hover_cell
-	if not sim.grid.in_bounds(cell.x, cell.y):
+	if not sim.grid.in_bounds(cell.x, cell.y) or _is_pointer_over_hud(_mouse_screen_pos):
 		cell = view.selected_cell
 	if sim.grid.in_bounds(cell.x, cell.y):
 		var info := sim.grid.get_cell_summary(cell.x, cell.y)
 		_inspector_title.text = "坐标 (%d, %d) · %s" % [cell.x, cell.y, String(info["module_name"])]
 		var lines: Array[String] = [
-			"地块：%s" % String(info["terrain_name"]),
 			"温 %.1f℃ · 光 %d%% · 湿 %d%% · CO2 %d" % [
 				float(info["temperature"]),
 				int(round(float(info["light"]))),
@@ -1481,13 +1802,35 @@ func _refresh_hud() -> void:
 				int(round(float(info["co2"]))),
 			],
 		]
-		if not String(info["module_desc"]).is_empty():
-			lines.append(String(info["module_desc"]))
+		var mid := String(info["module_id"])
+		if not mid.is_empty():
+			if not bool(info["fixed"]):
+				var dur := int(round(float(info["durability"])))
+				var op_str := "故障：%s" % String(info["fault_label"]) if bool(info["faulted"]) else ("停机节能" if not bool(info["enabled"]) else "运行正常")
+				lines.append("耐久 %d%% · %s" % [dur, op_str])
+				if bool(info["faulted"]):
+					lines.append(String(info["fault_desc"]))
+				else:
+					lines.append(String(info["module_desc"]))
+			else:
+				lines.append("固定设施 · %s" % String(info["module_desc"]))
+		else:
+			lines.append("地块：%s" % String(info["terrain_name"]))
+
 		if not String(info["crop_id"]).is_empty():
 			var pct := int(round(float(info["crop_progress"]) * 100.0))
 			var gf := sim.get_cell_growth_rate(cell.x, cell.y)
 			var rate_pct := int(round(float(gf.get("total", 0.0)) * 100.0))
-			var status := "可收获（左键点击）" if bool(info["crop_mature"]) else ("低温休眠，需增温!" if bool(info["crop_frozen"]) else "生长 %d%%（效率 %d%%）" % [pct, rate_pct])
+			var status := ""
+			if bool(gf.get("faulted", false)):
+				status = "种植架故障停长（需抢修）"
+			elif bool(info["crop_mature"]):
+				status = "可收获（左键点击）"
+			elif bool(info["crop_frozen"]):
+				status = "低温休眠，需增温!"
+			else:
+				var tend_s := "·照料" if bool(info.get("tended", false)) else ""
+				status = "生长 %d%%（效率 %d%%%s）" % [pct, rate_pct, tend_s]
 			lines.append("作物：%s · %s" % [String(info["crop_name"]), status])
 		_inspector_body.text = "\n".join(lines)
 
@@ -1499,12 +1842,37 @@ func _refresh_hud() -> void:
 		else:
 			_inspector_status_label.visible = false
 
-		var sel_is_planter := sim.grid.in_bounds(view.selected_cell.x, view.selected_cell.y) and sim.grid.module_ids[sim.grid.idx(view.selected_cell.x, view.selected_cell.y)] == "planter"
-		_inspector_crop_btn.visible = sel_is_planter and view.active_tool == "inspect"
+		# Action buttons operate on selected_cell
+		var sc := view.selected_cell
+		if view.active_tool == "inspect" and sim.grid.in_bounds(sc.x, sc.y):
+			var sinfo := sim.grid.get_cell_summary(sc.x, sc.y)
+			var smid := String(sinfo["module_id"])
+			var is_buildable_mod := (not smid.is_empty()) and (not bool(sinfo["fixed"]))
+			_inspector_actions_row.visible = is_buildable_mod
+			if is_buildable_mod:
+				var rcost := sim.get_repair_cost(sc.x, sc.y, false)
+				var sfault := bool(sinfo["faulted"])
+				var sdur := float(sinfo["durability"])
+				if sfault:
+					_inspector_repair_btn.text = "抢修[F] -%d材" % rcost
+					_inspector_repair_btn.disabled = false
+				elif sdur < 98.0:
+					_inspector_repair_btn.text = "保养[F] -%d材" % rcost
+					_inspector_repair_btn.disabled = false
+				else:
+					_inspector_repair_btn.text = "完好 100%"
+					_inspector_repair_btn.disabled = true
+				_inspector_toggle_btn.text = "启用[E]" if not bool(sinfo["enabled"]) else "停机[E]"
+				_inspector_toggle_btn.disabled = not bool(sinfo["toggleable"])
+			_inspector_crop_btn.visible = (smid == "planter")
+		else:
+			_inspector_actions_row.visible = false
+			_inspector_crop_btn.visible = false
 	else:
 		_inspector_title.text = "冰原温室站概览"
-		_inspector_body.text = "悬停或点击格子查看四维微气候（温/湿/CO2/光）与作物效率。\n1-6 建造 · X 拆除 · H/L/U/O 四层视图 · V 换格内作物 · Space 暂停"
+		_inspector_body.text = "点击模块可按 F 检修、E 启停、V 换种；按 J 打开队员分时排班。\n1-6 建造 · X 拆除 · H/L/U/O 四层视图 · Space 暂停"
 		_inspector_status_label.visible = false
+		_inspector_actions_row.visible = false
 		_inspector_crop_btn.visible = false
 
 	_refresh_hover_card()
@@ -1528,32 +1896,71 @@ func _update_mini_bar(pack: Dictionary, val: float, alive: bool) -> void:
 
 func get_hud_state() -> Dictionary:
 	var hchk := compute_hover_info(view.hover_cell, view.active_tool) if (sim != null and view != null) else {}
+	var sel_dur := 100.0
+	var sel_fault := false
+	var sel_enabled := true
+	var sel_crop := ""
+	if sim != null and view != null and sim.grid.in_bounds(view.selected_cell.x, view.selected_cell.y):
+		var si := sim.grid.idx(view.selected_cell.x, view.selected_cell.y)
+		sel_dur = snappedf(sim.grid.module_durability[si], 0.1)
+		sel_fault = (sim.grid.module_faulted[si] == 1)
+		sel_enabled = (sim.grid.module_enabled[si] == 1)
+		if sim.grid.module_ids[si] == "planter":
+			sel_crop = sim.grid.crop_ids[si]
+
+	var crew_states: Array = []
+	if sim != null:
+		for ag in sim.crew_agents:
+			crew_states.append({
+				"id": String(ag.get("id", "")),
+				"name": String(ag.get("name", "")),
+				"scheduled": String(ag.get("scheduled_duty", "")),
+				"active": String(ag.get("active_duty", "")),
+				"state": String(ag.get("state", "")),
+				"detail": String(ag.get("status_detail", "")),
+				"work_progress": snappedf(float(ag.get("work_progress", 0.0)), 0.01),
+			})
+
 	return {
 		"ready": sim != null and _ui_root != null,
 		"frame": _frame_count,
 		"day": sim.day if sim else 0,
 		"slot": String(sim.get_current_slot().get("name", "")) if sim else "",
+		"slot_index": sim.slot_index if sim else 0,
 		"sim_seconds": snappedf(sim.total_sim_seconds, 0.01) if sim else 0.0,
 		"speed": sim.speed_scale if sim else 0.0,
 		"paused": sim.speed_scale <= 0.01 if sim else false,
 		"pause_overlay_visible": _pause_overlay.visible if _pause_overlay else false,
 		"overlay": view.overlay_mode if view else "none",
 		"legend_visible": _legend_panel.visible if _legend_panel else false,
+		"schedule_open": _schedule_panel.visible if _schedule_panel else false,
 		"tool": view.active_tool if view else "inspect",
 		"materials": sim.materials if sim else 0,
 		"food": sim.food if sim else 0,
+		"water": snappedf(sim.water, 0.1) if sim else 0.0,
+		"hot_meals": sim.hot_meals if sim else 0,
 		"power_use": sim.power_use if sim else 0.0,
 		"power_gen": sim.power_gen if sim else 0.0,
+		"battery_capacity": sim.battery_capacity if sim else 0.0,
+		"faulted_modules": sim.faulted_module_count if sim else 0,
+		"worn_modules": sim.worn_module_count if sim else 0,
+		"total_repairs": sim.total_repairs if sim else 0,
+		"total_cooked": sim.total_cooked_batches if sim else 0,
 		"avg_temp": snappedf(sim.avg_indoor_temp, 0.1) if sim else 0.0,
 		"avg_light": snappedf(sim.avg_indoor_light, 0.1) if sim else 0.0,
 		"avg_humidity": snappedf(sim.avg_indoor_humidity, 0.1) if sim else 0.0,
 		"avg_co2": snappedf(sim.avg_indoor_co2, 0.1) if sim else 0.0,
 		"crop_count": config_loader.crop_order.size() if config_loader else 0,
-		"selected_planter_crop": sim.grid.crop_ids[sim.grid.idx(view.selected_cell.x, view.selected_cell.y)] if (sim != null and view != null and sim.grid.in_bounds(view.selected_cell.x, view.selected_cell.y) and sim.grid.module_ids[sim.grid.idx(view.selected_cell.x, view.selected_cell.y)] == "planter") else "",
+		"selected_planter_crop": sel_crop,
+		"selected_module_durability": sel_dur,
+		"selected_module_faulted": sel_fault,
+		"selected_module_enabled": sel_enabled,
 		"comm_pct": snappedf(sim.comm_repair_pct, 0.1) if sim else 0.0,
 		"crew_alive": sim.alive_crew_count if sim else 0,
 		"crew_collapsed": _crew_collapsed,
 		"crew_list_visible": _crew_list_box.visible if _crew_list_box else false,
+		"crew_schedules": sim.crew_schedules.duplicate(true) if sim else [],
+		"crew_states": crew_states,
 		"selected_crop": sim.selected_crop_id if sim else "",
 		"muted": sfx.muted if sfx else false,
 		"sfx_loaded": sfx.get_loaded_count() if sfx else 0,

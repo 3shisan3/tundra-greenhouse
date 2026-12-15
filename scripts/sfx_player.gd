@@ -15,6 +15,8 @@ const SFX_PATHS := {
 	"harvest": "res://assets/audio/sfx_harvest.ogg",
 	"error": "res://assets/audio/sfx_error.ogg",
 	"day": "res://assets/audio/sfx_day.ogg",
+	"fault": "res://assets/audio/sfx_fault.ogg",
+	"repair": "res://assets/audio/sfx_repair.ogg",
 }
 
 

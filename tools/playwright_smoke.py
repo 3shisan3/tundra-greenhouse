@@ -137,9 +137,10 @@ def main() -> int:
 
                 st_init = get_state(page)
                 assert_check(st_init.get("crew_alive") == 4, f"Initial crew alive == 4 (got {st_init.get('crew_alive')})", results)
-                assert_check(st_init.get("sfx_loaded") == 8, f"8 Kenney SFX streams loaded (got {st_init.get('sfx_loaded')})", results)
+                assert_check(st_init.get("sfx_loaded") == 10, f"10 Kenney SFX streams loaded (got {st_init.get('sfx_loaded')})", results)
                 assert_check(int(st_init.get("crop_count", 0)) >= 6, f">=6 crops loaded (got {st_init.get('crop_count')})", results)
                 assert_check(st_init.get("overlay") == "none", f"Initial overlay == none (got {st_init.get('overlay')})", results)
+                assert_check(len(st_init.get("crew_schedules", [])) == 4, f"4 crew shift schedules exposed (got {len(st_init.get('crew_schedules', []))})", results)
 
                 # Capture clean main evidence screenshot
                 page.screenshot(path=str(shot_path))
@@ -315,6 +316,57 @@ def main() -> int:
                 page.keyboard.press("KeyM")
                 page.wait_for_timeout(200)
                 assert_check(get_state(page).get("muted") is False, "KeyM unmutes audio", results)
+
+                # 5B. M1-3 Module Toggle (E) on starter heater (8, 6) & M1-4 Crew Schedule Panel (J)
+                hx, hy = cell_to_screen(8, 6)  # starter heater
+                page.mouse.click(hx, hy)
+                page.wait_for_timeout(250)
+                st_h0 = get_state(page)
+                pwr_before = float(st_h0.get("power_use", 0.0))
+                page.keyboard.press("KeyE")
+                page.wait_for_timeout(250)
+                st_h1 = get_state(page)
+                assert_check(
+                    st_h1.get("selected_module_enabled") is False and float(st_h1.get("power_use", 0.0)) < pwr_before - 7.0,
+                    f"KeyE toggles heater off and cuts 8W power ({pwr_before}W -> {st_h1.get('power_use')}W)",
+                    results,
+                )
+                page.keyboard.press("KeyE")
+                page.wait_for_timeout(250)
+                st_h2 = get_state(page)
+                assert_check(
+                    st_h2.get("selected_module_enabled") is True and abs(float(st_h2.get("power_use", 0.0)) - pwr_before) < 0.5,
+                    f"KeyE re-enables heater and restores power ({st_h2.get('power_use')}W)",
+                    results,
+                )
+
+                # Open schedule panel (J), click first slot cell for crew 0, verify schedule changes, close with J
+                sched_before = get_state(page).get("crew_schedules", [[]])[0][0]
+                page.keyboard.press("KeyJ")
+                page.wait_for_timeout(300)
+                st_j1 = get_state(page)
+                assert_check(st_j1.get("schedule_open") is True, "KeyJ opens crew shift schedule panel", results)
+                # Click first crew slot button (panel spans x=280..880, y=185..530; row 0 col 1 button around x=505, y=282)
+                page.mouse.click(505, 282)
+                page.wait_for_timeout(250)
+                sched_after = get_state(page).get("crew_schedules", [[]])[0][0]
+                assert_check(
+                    sched_after != sched_before,
+                    f"Clicking schedule cell updates crew 0 dawn shift ({sched_before} -> {sched_after})",
+                    results,
+                )
+                # Click balanced preset button to restore default before soak (around x=675, y=496) or cycle back via Escape/J
+                page.keyboard.press("KeyJ")
+                page.wait_for_timeout(250)
+                assert_check(get_state(page).get("schedule_open") is False, "KeyJ closes crew shift schedule panel", results)
+
+                # Verify crew live duty states are active
+                cstates = get_state(page).get("crew_states", [])
+                assert_check(
+                    len(cstates) == 4 and all(bool(cs.get("state")) for cs in cstates),
+                    f"All 4 crew report live work status ({[cs.get('state') for cs in cstates]})",
+                    results,
+                )
 
                 # 6. Continuous soak stability test (default 60s)
                 if args.soak_sec > 0:

@@ -15,7 +15,7 @@ func _assert(cond: bool, msg: String) -> void:
 
 
 func _initialize() -> void:
-	print("=== tundra-greenhouse headless self-check (M0 full suite) ===")
+	print("=== tundra-greenhouse headless self-check (M0+M1-1..4 full suite) ===")
 	var loader := ConfigLoader.new()
 	_assert(loader.load_all(), "ConfigLoader.load_all() succeeds")
 	_assert(loader.buildable_ids.size() == 6, "6 buildable modules loaded (got %d)" % loader.buildable_ids.size())
@@ -231,7 +231,127 @@ func _initialize() -> void:
 	sim.step(0.1)
 	_assert(sim.game_outcome == "defeat", "Passing Day 30 with incomplete comm triggers defeat")
 
-	# 8. Queue Main scene for frame-1 HUD, Overlay, Pause Mask, Crew Collapse & SFX integration (M0-4 / M0-5)
+	# 7B. M1-3: All 6 buildable modules independent coupling, wear, fault state, toggle & repair
+	sim.reset()
+	# (a) Natural wear reduces durability and triggers fault at 0%
+	var heater_i := sim.grid.idx(8, 6)
+	var dur_start := sim.grid.module_durability[heater_i]
+	sim.step(4.0)
+	_assert(sim.grid.module_durability[heater_i] < dur_start - 0.5, "Operational heater wears down over time (%.1f -> %.1f)" % [dur_start, sim.grid.module_durability[heater_i]])
+	# Heater toggle off & fault cut power & heat
+	var p_use_before := sim.power_use
+	var tog_off := sim.toggle_module_enabled(8, 6)
+	_assert(bool(tog_off.get("ok", false)) and not bool(tog_off.get("enabled", true)), "Heater can be toggled off")
+	_assert(absf(sim.power_use - (p_use_before - 8.0)) < 0.01, "Toggling heater off saves 8W power")
+	var tog_on := sim.toggle_module_enabled(8, 6)
+	_assert(bool(tog_on.get("ok", false)) and bool(tog_on.get("enabled", false)), "Heater can be re-enabled")
+	var fault_h := sim.trigger_module_fault(8, 6)
+	_assert(bool(fault_h.get("ok", false)) and sim.faulted_module_count == 1 and sim.grid.module_faulted[heater_i] == 1, "Heater fault sets faulted state and increments fault counter")
+	var mat_pre_rep := sim.materials
+	var rep_h := sim.try_repair_module(8, 6, false)
+	_assert(bool(rep_h.get("ok", false)) and sim.grid.module_faulted[heater_i] == 0 and sim.grid.module_durability[heater_i] >= 99.9, "Manual repair clears heater fault and restores 100% durability")
+	_assert(sim.materials == mat_pre_rep - 7, "Manual repair deducts heater maint_cost (7 materials)")
+
+	# (b) Grow lamp fault drops local light, repair restores it
+	var lamp_i := sim.grid.idx(10, 5)
+	var light_ok := sim.grid.light_level[lamp_i]
+	sim.trigger_module_fault(10, 5)
+	var light_fault := sim.grid.light_level[lamp_i]
+	_assert(light_fault < light_ok - 25.0, "Faulted grow_lamp drops local light (%.1f -> %.1f)" % [light_ok, light_fault])
+	sim.try_repair_module(10, 5, false)
+	_assert(sim.grid.light_level[lamp_i] > light_fault + 25.0, "Repairing grow_lamp restores local light")
+
+	# (c) Battery fault drops battery_capacity by 80Wh, repair restores it
+	var cap_ok := sim.battery_capacity
+	sim.trigger_module_fault(5, 9) # starter battery
+	_assert(absf(sim.battery_capacity - (cap_ok - 80.0)) < 0.1, "Faulted battery reduces station battery_capacity by 80Wh (%.0f -> %.0f)" % [cap_ok, sim.battery_capacity])
+	sim.try_repair_module(5, 9, false)
+	_assert(absf(sim.battery_capacity - cap_ok) < 0.1, "Repairing battery restores 80Wh capacity")
+
+	# (d) Dehumidifier recovers water when operational, leaks humidity & stops recovery when faulted
+	sim.try_build(13, 8, "dehumidifier")
+	sim.water = 50.0
+	var dh_i := sim.grid.idx(13, 8)
+	sim.grid.humidity[dh_i] = 75.0
+	sim._step_humidity(2.0)
+	_assert(sim.water > 50.5, "Operational dehumidifier recovers condensate water (50.0 -> %.2f)" % sim.water)
+	var w_pre_fault := sim.water
+	sim.trigger_module_fault(13, 8)
+	var h_pre_leak := sim.grid.humidity[dh_i]
+	sim._step_humidity(2.0)
+	_assert(absf(sim.water - w_pre_fault) < 0.01 and sim.grid.humidity[dh_i] > h_pre_leak + 1.0, "Faulted dehumidifier stops water recovery and leaks moisture (%.1f -> %.1f)" % [h_pre_leak, sim.grid.humidity[dh_i]])
+	sim.try_repair_module(13, 8, false)
+
+	# (e) Planter consumes water while growing; fault stops crop growth
+	var w_crop_pre := sim.water
+	sim._step_crops(4.0)
+	_assert(sim.water < w_crop_pre, "Growing planters consume station water (%.2f -> %.2f)" % [w_crop_pre, sim.water])
+	sim.trigger_module_fault(10, 6)
+	var gf_faulted := sim.get_cell_growth_rate(10, 6)
+	_assert(bool(gf_faulted.get("faulted", false)) and float(gf_faulted.get("total", 1.0)) == 0.0, "Faulted planter halts crop growth")
+	sim.try_repair_module(10, 6, false)
+
+	# (f) Faulted rest_pod stops providing rest bonus
+	sim.trigger_module_fault(15, 3) # starter rest_pod
+	var ag_rp: Dictionary = sim.crew_agents[1]
+	ag_rp["pos"] = sim.grid.cell_to_world_center(15, 3)
+	ag_rp["warmth"] = 50.0
+	ag_rp["morale"] = 50.0
+	sim.grid.temperature[sim.grid.idx(15, 3)] = 10.0 # cool indoor cell
+	sim.crew_agents[1] = ag_rp
+	sim.step(1.0)
+	_assert(float(sim.crew_agents[1]["warmth"]) < 50.1, "Faulted rest_pod provides no warmth recovery bonus")
+	sim.try_repair_module(15, 3, false)
+
+	# 7C. M1-4: 4-crew shift schedule, real grid pathfinding & task execution
+	sim.reset()
+	_assert(sim.crew_schedules.size() == 4, "4 crew shift schedules initialized")
+	var orig_s := sim.get_crew_schedule(0, 0)
+	var cyc_s := sim.cycle_crew_schedule(0, 0)
+	_assert(cyc_s != orig_s, "cycle_crew_schedule updates crew slot duty (%s -> %s)" % [orig_s, cyc_s])
+	sim.apply_schedule_preset("emergency_repair")
+	_assert(sim.get_crew_schedule(0, 0) == "repair" and sim.get_crew_schedule(3, 0) == "repair", "emergency_repair preset assigns crew to repair")
+	sim.apply_schedule_preset("balanced")
+
+	# Pathfinding returns valid indoor path
+	var path := sim.grid.find_path(Vector2i(5, 6), Vector2i(16, 6))
+	_assert(path.size() >= 10 and path[path.size() - 1] == Vector2i(16, 6), "Grid pathfinder computes valid multi-step path across greenhouse (len=%d)" % path.size())
+
+	# Cook duty produces hot_meals at kitchen_hub
+	var meals_pre := sim.hot_meals
+	var cooked_pre := sim.total_cooked_batches
+	sim.set_crew_schedule(2, 0, "cook") # Chen Mo at dawn
+	for _ck in range(30):
+		sim.step(0.5)
+		if sim.total_cooked_batches > cooked_pre:
+			break
+	_assert(sim.total_cooked_batches > cooked_pre and sim.hot_meals > meals_pre, "Cook-scheduled crew pathfinds to kitchen and cooks hot meals (%d -> %d)" % [meals_pre, sim.hot_meals])
+
+	# Farm duty tends planter and boosts growth factor
+	sim.set_crew_schedule(1, 0, "farm")
+	var tend_detected := false
+	for _fm in range(24):
+		sim.step(0.5)
+		for pc in [Vector2i(9, 5), Vector2i(11, 5), Vector2i(10, 6)]:
+			if sim.grid.planter_tended_timer[sim.grid.idx(pc.x, pc.y)] > 0.0:
+				tend_detected = true
+				break
+		if tend_detected:
+			break
+	_assert(tend_detected, "Farm-scheduled crew pathfinds to planter and applies tending boost")
+
+	# Repair duty pathfinds to faulted module and automatically repairs it
+	sim.reset()
+	sim.set_crew_schedule(0, 0, "repair") # Lin Han
+	sim.trigger_module_fault(8, 6) # heater
+	var rep_pre := sim.total_repairs
+	for _rp in range(40):
+		sim.step(0.5)
+		if sim.grid.module_faulted[sim.grid.idx(8, 6)] == 0:
+			break
+	_assert(sim.grid.module_faulted[sim.grid.idx(8, 6)] == 0 and sim.total_repairs > rep_pre, "Repair-scheduled crew pathfinds to faulted heater and restores it")
+
+	# 8. Queue Main scene for frame-1 HUD, Overlay, Pause Mask, Schedule Panel, Crew Collapse & SFX integration (M0-4 / M0-5 / M1-3 / M1-4)
 	var main_packed: PackedScene = load("res://scenes/main.tscn")
 	_assert(main_packed != null, "Main scene loads cleanly")
 	if main_packed != null:
@@ -249,8 +369,9 @@ func _process(_delta: float) -> bool:
 	if _main_node != null:
 		var st0: Dictionary = _main_node.call("get_hud_state")
 		_assert(bool(st0.get("ready", false)), "Main HUD initializes cleanly")
-		_assert(int(st0.get("sfx_loaded", 0)) == 8, "All 8 Kenney CC0 SFX streams loaded (got %d)" % int(st0.get("sfx_loaded", 0)))
+		_assert(int(st0.get("sfx_loaded", 0)) == 10, "All 10 Kenney CC0 SFX streams loaded (got %d)" % int(st0.get("sfx_loaded", 0)))
 		_assert(not bool(st0.get("pause_overlay_visible", true)), "Pause overlay hidden on startup")
+		_assert(not bool(st0.get("schedule_open", true)), "Schedule panel hidden on startup")
 
 		# Mute toggle (test toggle_mute directly and keep muted in headless so dummy AudioServer leaves 0 leaked playbacks)
 		_assert(not bool(_main_node.sfx.muted), "SFX starts unmuted")
@@ -300,6 +421,21 @@ func _process(_delta: float) -> bool:
 		_assert(bool(h_ok.get("visible", false)) and not bool(h_ok.get("blocked", true)), "Hover on empty indoor tile in build mode reports buildable")
 		var h_fix: Dictionary = _main_node.call("compute_hover_info", Vector2i(4, 6), "demolish")
 		_assert(bool(h_fix.get("blocked", false)) and String(h_fix.get("reason", "")).contains("固定设施"), "Hover on fixed reactor in demolish mode reports blocked reason")
+
+		# Schedule panel toggle & module toggle/repair HUD hooks (M1-3 & M1-4)
+		_main_node.call("toggle_schedule_panel")
+		var st_sc1: Dictionary = _main_node.call("get_hud_state")
+		_assert(bool(st_sc1.get("schedule_open", false)), "toggle_schedule_panel opens schedule panel")
+		_main_node.call("toggle_schedule_panel")
+		var st_sc0: Dictionary = _main_node.call("get_hud_state")
+		_assert(not bool(st_sc0.get("schedule_open", true)), "toggle_schedule_panel closes schedule panel")
+		_main_node.view.selected_cell = Vector2i(8, 6)
+		_main_node.call("_toggle_selected_module")
+		var st_tg: Dictionary = _main_node.call("get_hud_state")
+		_assert(not bool(st_tg.get("selected_module_enabled", true)), "Selected heater toggles off via HUD action")
+		_main_node.call("_toggle_selected_module")
+		var st_tg2: Dictionary = _main_node.call("get_hud_state")
+		_assert(bool(st_tg2.get("selected_module_enabled", false)), "Selected heater toggles back on via HUD action")
 
 		root.remove_child(_main_node)
 		_main_node.free()

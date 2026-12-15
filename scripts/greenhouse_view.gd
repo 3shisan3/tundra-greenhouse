@@ -40,6 +40,8 @@ func setup(simulation: GreenhouseSimulation) -> void:
 	_setup_snow_multimesh()
 	if sim:
 		sim.harvest_happened.connect(_on_harvest_happened)
+		sim.module_faulted.connect(_on_module_faulted)
+		sim.module_repaired.connect(_on_module_repaired)
 	queue_redraw()
 
 
@@ -71,9 +73,13 @@ func _load_textures() -> void:
 		"wall_b": "res://assets/sprites/tiles/wall_insulated.png",
 		"select": "res://assets/sprites/tiles/select_frame.png",
 		"hover": "res://assets/sprites/tiles/hover_frame.png",
+		"ico_warning": "res://assets/icons/ico_warning.png",
+		"ico_pause": "res://assets/icons/ico_pause.png",
+		"ico_wrench": "res://assets/icons/ico_wrench.png",
 	}
 	for k in paths:
-		_textures[k] = load(paths[k])
+		if ResourceLoader.exists(paths[k]):
+			_textures[k] = load(paths[k])
 
 	_rock_textures.clear()
 	for rpath in [
@@ -147,6 +153,33 @@ func _on_harvest_happened(cell: Vector2i, crop_name: String, food_gain: int, mat
 		"pos": pos,
 		"text": "+%d 口粮  +%d 建材" % [food_gain, mat_gain],
 		"sub": crop_name,
+		"color": Color(0.55, 1.0, 0.65),
+		"life": 1.8,
+		"max_life": 1.8,
+	})
+
+
+func _on_module_faulted(cell: Vector2i, module_name: String, fault_label: String) -> void:
+	if sim == null:
+		return
+	var pos := sim.grid.cell_to_world_center(cell.x, cell.y) + Vector2(0, -22)
+	_floating_texts.append({
+		"pos": pos,
+		"text": "故障：%s·%s" % [module_name, fault_label],
+		"color": Color(1.0, 0.42, 0.36),
+		"life": 2.4,
+		"max_life": 2.4,
+	})
+
+
+func _on_module_repaired(cell: Vector2i, module_name: String) -> void:
+	if sim == null:
+		return
+	var pos := sim.grid.cell_to_world_center(cell.x, cell.y) + Vector2(0, -22)
+	_floating_texts.append({
+		"pos": pos,
+		"text": "已修复 %s" % module_name,
+		"color": Color(0.46, 0.94, 1.0),
 		"life": 1.8,
 		"max_life": 1.8,
 	})
@@ -189,7 +222,6 @@ func _update_snow(delta: float) -> void:
 			p.y -= map_h
 		_snow_positions[i] = p
 		var sc := _snow_scales[i]
-		# Keep snow gently outside the sealed greenhouse roof
 		var alpha := 0.10 if indoor_px.has_point(p) else 0.62
 		mm.set_instance_transform_2d(i, Transform2D(0.0, Vector2(sc, sc), 0.0, p))
 		mm.set_instance_color(i, Color(0.86, 0.95, 1.0, alpha))
@@ -227,10 +259,8 @@ func _draw() -> void:
 				var ftex: Texture2D = _textures["floor_a"] if ((x + y) % 2 == 0) else _textures["floor_b"]
 				var ftint: Color = floor_tint_a if ((x + y) % 2 == 0) else floor_tint_b
 				draw_texture_rect(ftex, rect, false, ftint)
-				# Subtle glass-house structural grid line
 				draw_rect(rect, Color(0.16, 0.28, 0.40, 0.38), false, 1.0)
 
-				# Overlay Layer (Thermal / Light / Humidity / CO2) or default frost warning
 				if overlay_mode == OVERLAY_THERMAL:
 					draw_rect(rect.grow(-1.0), _temp_to_color(g.temperature[i], 0.46), true)
 				elif overlay_mode == OVERLAY_LIGHT:
@@ -263,13 +293,13 @@ func _draw() -> void:
 		dome_col = Color(0.54, 0.94, 0.48, 0.76)
 	draw_rect(dome_rect, dome_col, false, 3.0)
 
-	# 3. Soft warm light/heat auras beneath modules
+	# 3. Soft warm light/heat/climate auras beneath operational modules only
 	for y in range(g.height):
 		for x in range(g.width):
 			var i := g.idx(x, y)
-			var mid := g.module_ids[i]
-			if mid.is_empty():
+			if not g.is_module_operational(i):
 				continue
+			var mid := g.module_ids[i]
 			var center := g.cell_to_world_center(x, y)
 			if mid == "heater" or mid == "reactor":
 				var pulse := 0.88 + 0.12 * sin(_anim_time * 3.0 + float(i))
@@ -282,8 +312,14 @@ func _draw() -> void:
 				draw_circle(center, rad, Color(1.0, 0.90, 0.42, alpha * sim.power_efficiency))
 				if overlay_mode == OVERLAY_LIGHT:
 					draw_arc(center, ts * 2.35, 0.0, TAU, 36, Color(1.0, 0.92, 0.44, 0.45), 1.5)
+			elif mid == "dehumidifier" and overlay_mode == OVERLAY_HUMIDITY:
+				draw_arc(center, ts * 3.1, 0.0, TAU, 40, Color(0.34, 0.88, 1.0, 0.45), 1.5)
+			elif mid == "rest_pod":
+				draw_circle(center, ts * 0.95, Color(0.62, 0.78, 1.0, 0.11 * sim.power_efficiency))
 
-	# 4. Modules & Crops
+	# 4. Modules, Durability Bars, Fault States & Crops
+	var warn_tex: Texture2D = _textures.get("ico_warning", null)
+	var pause_tex: Texture2D = _textures.get("ico_pause", null)
 	for y in range(g.height):
 		for x in range(g.width):
 			var i := g.idx(x, y)
@@ -292,12 +328,19 @@ func _draw() -> void:
 				continue
 			var mod := sim.config_loader.get_module(mid)
 			var rect := Rect2(float(x) * ts + 3.0, float(y) * ts + 3.0, ts - 6.0, ts - 6.0)
+			var is_faulted := (g.module_faulted[i] == 1)
+			var is_disabled := (g.module_enabled[i] == 0)
 			var sp := String(mod.get("sprite", ""))
 			if mid == "planter" and not g.crop_ids[i].is_empty() and g.crop_progress[i] >= 0.35:
 				sp = String(mod.get("sprite_active", sp))
 			var tex: Texture2D = _textures.get(sp, null)
 			if tex != null:
-				draw_texture_rect(tex, rect, false, Color.WHITE)
+				var mtint := Color.WHITE
+				if is_faulted:
+					mtint = Color(0.92, 0.42, 0.38, 0.92)
+				elif is_disabled:
+					mtint = Color(0.55, 0.62, 0.72, 0.78)
+				draw_texture_rect(tex, rect, false, mtint)
 
 			# Comm tower repair progress bar
 			if mid == "comm_tower":
@@ -323,23 +366,50 @@ func _draw() -> void:
 						var t_arr: Array = crop.get("tint", [])
 						if t_arr.size() >= 3:
 							ctint = Color(float(t_arr[0]), float(t_arr[1]), float(t_arr[2]), 1.0)
+						if is_faulted or is_disabled:
+							ctint = ctint.lerp(Color(0.5, 0.5, 0.55, 0.85), 0.5)
 						draw_texture_rect(ctex, crect, false, ctint)
 
-				# Progress bar along bottom of tile
 				var bar_bg := Rect2(float(x) * ts + 8.0, float(y) * ts + ts - 10.0, ts - 16.0, 5.0)
 				draw_rect(bar_bg, Color(0.06, 0.09, 0.14, 0.85), true)
 				var is_frozen := g.temperature[i] < float(crop.get("min_temp", 4.0))
 				var bar_col := Color(0.32, 0.88, 0.48, 1.0)
-				if prog >= 1.0:
+				if is_faulted:
+					bar_col = Color(0.96, 0.36, 0.32, 1.0)
+				elif prog >= 1.0:
 					bar_col = Color(1.0, 0.84, 0.24, 1.0)
 				elif is_frozen:
 					bar_col = Color(0.42, 0.78, 1.0, 1.0)
 				draw_rect(Rect2(bar_bg.position, Vector2(bar_bg.size.x * clampf(prog, 0.0, 1.0), bar_bg.size.y)), bar_col, true)
 
-				# Golden harvest ready ring
-				if prog >= 1.0:
+				if prog >= 1.0 and not is_faulted:
 					var pulse := 0.55 + 0.45 * sin(_anim_time * 5.2 + float(i))
 					draw_rect(Rect2(float(x) * ts + 2.0, float(y) * ts + 2.0, ts - 4.0, ts - 4.0), Color(1.0, 0.86, 0.25, pulse), false, 2.5)
+				elif g.planter_tended_timer[i] > 0.0 and not is_faulted:
+					draw_rect(Rect2(float(x) * ts + 3.0, float(y) * ts + 3.0, ts - 6.0, ts - 6.0), Color(0.40, 0.96, 0.58, 0.62), false, 1.8)
+
+			# Durability top bar for worn buildable modules
+			if g.fixed_flags[i] == 0 and not is_faulted and g.module_durability[i] < 78.0:
+				var d_pct := clampf(g.module_durability[i] / 100.0, 0.0, 1.0)
+				var d_bg := Rect2(float(x) * ts + 8.0, float(y) * ts + 5.0, ts - 16.0, 4.0)
+				draw_rect(d_bg, Color(0.05, 0.08, 0.12, 0.85), true)
+				var d_col := Color(1.0, 0.72, 0.24, 0.95) if d_pct >= 0.35 else Color(1.0, 0.34, 0.30, 0.98)
+				draw_rect(Rect2(d_bg.position, Vector2(d_bg.size.x * d_pct, d_bg.size.y)), d_col, true)
+
+			# Faulted overlay: pulsing red frame + warning badge
+			if is_faulted:
+				var fpulse := 0.55 + 0.45 * sin(_anim_time * 6.5 + float(i))
+				draw_rect(Rect2(float(x) * ts + 2.0, float(y) * ts + 2.0, ts - 4.0, ts - 4.0), Color(1.0, 0.28, 0.24, fpulse), false, 2.8)
+				if warn_tex != null:
+					var b_pos := Vector2(float(x) * ts + ts - 22.0, float(y) * ts + 4.0)
+					draw_circle(b_pos + Vector2(9, 9), 10.0, Color(0.68, 0.10, 0.10, 0.92))
+					draw_texture_rect(warn_tex, Rect2(b_pos, Vector2(18, 18)), false, Color(1.0, 0.92, 0.42, 1.0))
+			elif is_disabled:
+				draw_rect(Rect2(float(x) * ts + 3.0, float(y) * ts + 3.0, ts - 6.0, ts - 6.0), Color(0.60, 0.70, 0.82, 0.65), false, 1.8)
+				if pause_tex != null:
+					var p_pos := Vector2(float(x) * ts + ts - 20.0, float(y) * ts + 5.0)
+					draw_circle(p_pos + Vector2(8, 8), 9.0, Color(0.10, 0.16, 0.24, 0.88))
+					draw_texture_rect(pause_tex, Rect2(p_pos, Vector2(16, 16)), false, Color(0.75, 0.86, 0.98, 0.95))
 
 			# Overlay numeric badge on occupied indoor tiles
 			if overlay_mode != OVERLAY_NONE and g.terrain[i] == GreenhouseGrid.TERRAIN_FLOOR:
@@ -362,12 +432,28 @@ func _draw() -> void:
 						draw_string(font, pos_txt + Vector2(1, 1), val_str, HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(0.04, 0.07, 0.12, 0.78))
 						draw_string(font, pos_txt, val_str, HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(0.98, 0.99, 1.0, 0.94))
 
-	# 5. Crew Agents
+	# 5. Crew Pathfinding Routes & Agents with Live Work Status Badges (M1-4)
+	var bfont := ThemeDB.fallback_font
 	for agent in sim.crew_agents:
 		var pos: Vector2 = agent["pos"]
 		var alive: bool = bool(agent.get("alive", true))
 		var acc: Array = agent.get("accent", [0.4, 0.8, 1.0])
-		var acol := Color(float(acc[0]), float(acc[1]), float(acc[2]), 0.35) if alive else Color(0.95, 0.25, 0.25, 0.45)
+		var base_acc := Color(float(acc[0]), float(acc[1]), float(acc[2]), 1.0)
+
+		# Subtle pathfinding route line
+		if alive:
+			var path: Array = agent.get("path", [])
+			if path.size() > 0:
+				var prev_pt := pos
+				var line_col := Color(base_acc.r, base_acc.g, base_acc.b, 0.42)
+				for wp_v in path:
+					var wp: Vector2i = wp_v
+					var next_pt := g.cell_to_world_center(wp.x, wp.y)
+					draw_line(prev_pt, next_pt, line_col, 2.0)
+					prev_pt = next_pt
+				draw_circle(prev_pt, 4.0, Color(base_acc.r, base_acc.g, base_acc.b, 0.65))
+
+		var acol := Color(base_acc.r, base_acc.g, base_acc.b, 0.35) if alive else Color(0.95, 0.25, 0.25, 0.45)
 		draw_circle(pos + Vector2(0, 12), 14.0, Color(0.03, 0.06, 0.10, 0.45))
 		draw_circle(pos + Vector2(0, 8), 11.0, acol)
 		var ctex: Texture2D = _textures.get(String(agent.get("sprite", "")), null)
@@ -377,6 +463,21 @@ func _draw() -> void:
 		if alive and (float(agent.get("hunger", 100.0)) < 35.0 or float(agent.get("warmth", 100.0)) < 35.0):
 			var w_pulse := 0.55 + 0.45 * sin(_anim_time * 6.0)
 			draw_arc(pos, 18.0, 0.0, TAU, 24, Color(1.0, 0.38, 0.28, w_pulse), 2.0)
+
+		# Floating compact work-status pill + job progress bar above crew
+		if alive and bfont != null:
+			var st_txt := String(agent.get("state", ""))
+			var w_prog := float(agent.get("work_progress", 0.0))
+			if not st_txt.is_empty():
+				var pill_w := clampf(float(st_txt.length()) * 11.5 + 12.0, 46.0, 86.0)
+				var pill_rect := Rect2(pos.x - pill_w * 0.5, pos.y - 36.0, pill_w, 15.0)
+				draw_rect(pill_rect, Color(0.04, 0.09, 0.15, 0.84), true)
+				draw_rect(pill_rect, Color(base_acc.r, base_acc.g, base_acc.b, 0.72), false, 1.0)
+				draw_string(bfont, Vector2(pill_rect.position.x + 4.0, pill_rect.position.y + 11.5), st_txt, HORIZONTAL_ALIGNMENT_CENTER, int(pill_w - 8.0), 10, Color(0.95, 0.98, 1.0, 0.96))
+				if w_prog > 0.02 and w_prog < 0.99:
+					var wp_bg := Rect2(pill_rect.position.x, pill_rect.end.y + 1.0, pill_w, 3.0)
+					draw_rect(wp_bg, Color(0.05, 0.08, 0.13, 0.90), true)
+					draw_rect(Rect2(wp_bg.position, Vector2(pill_w * w_prog, 3.0)), base_acc, true)
 
 	# 6. Hover preview, range indicator & blocked marker
 	if g.in_bounds(hover_cell.x, hover_cell.y):
@@ -403,7 +504,8 @@ func _draw() -> void:
 			var mod := sim.config_loader.get_module(active_tool)
 			var h_rad := int(mod.get("heat_radius", 0))
 			var l_rad := int(mod.get("light_radius", 0))
-			var show_rad: int = maxi(h_rad, l_rad)
+			var hum_rad := int(mod.get("humidity_radius", 0))
+			var show_rad: int = maxi(maxi(h_rad, l_rad), hum_rad)
 			if show_rad > 0:
 				var c := g.cell_to_world_center(hover_cell.x, hover_cell.y)
 				var rcol := Color(1.0, 0.72, 0.28, 0.16) if ok else Color(1.0, 0.3, 0.3, 0.12)
@@ -428,14 +530,15 @@ func _draw() -> void:
 		if stex != null:
 			draw_texture_rect(stex, srect, false, Color(0.98, 0.86, 0.32, 0.95))
 
-	# 8. Floating harvest popups
+	# 8. Floating harvest / fault / repair popups
 	var pfont := ThemeDB.fallback_font
 	if pfont != null:
 		for ft in _floating_texts:
 			var alpha := clampf(float(ft["life"]) / float(ft["max_life"]), 0.0, 1.0)
 			var p: Vector2 = ft["pos"]
-			draw_string(pfont, p + Vector2(1, 1), String(ft["text"]), HORIZONTAL_ALIGNMENT_CENTER, 180, 15, Color(0, 0, 0, alpha * 0.8))
-			draw_string(pfont, p, String(ft["text"]), HORIZONTAL_ALIGNMENT_CENTER, 180, 15, Color(0.55, 1.0, 0.65, alpha))
+			var fcol: Color = ft.get("color", Color(0.55, 1.0, 0.65))
+			draw_string(pfont, p + Vector2(1, 1), String(ft["text"]), HORIZONTAL_ALIGNMENT_CENTER, 200, 14, Color(0, 0, 0, alpha * 0.85))
+			draw_string(pfont, p, String(ft["text"]), HORIZONTAL_ALIGNMENT_CENTER, 200, 14, Color(fcol.r, fcol.g, fcol.b, alpha))
 
 
 func _temp_to_color(t: float, alpha: float) -> Color:

@@ -2,7 +2,7 @@
 
 本项目（冰原暖房 / `tundra-greenhouse`）原创代码采用 MIT 许可；以下所有第三方美术、图标、音效与字体均来自共享素材库 `E:\Dev\Assets\` 且满足合规白名单（CC0 / OFL）。
 
-共登记第三方文件 **60** 个（CC0 素材 59 个 + OFL 字体子集 1 个）。
+共登记第三方文件 **65** 个（CC0 素材 64 个 + OFL 字体子集 1 个）。
 
 | 项目内路径 | 素材包与原文件 | 官方来源 URL | 作者 | 许可 |
 |---|---|---|---|---|
@@ -57,6 +57,9 @@
 | `assets/icons/ico_arrow_down.png` | Kenney Game Icons (`PNG/White/1x/arrowDown.png`) | https://kenney.nl/assets/game-icons | Kenney | CC0 1.0 |
 | `assets/icons/ico_layer.png` | Kenney Game Icons (`PNG/White/1x/contrast.png`) | https://kenney.nl/assets/game-icons | Kenney | CC0 1.0 |
 | `assets/icons/ico_signal.png` | Kenney Game Icons (`PNG/White/1x/signal3.png`) | https://kenney.nl/assets/game-icons | Kenney | CC0 1.0 |
+| `assets/icons/ico_schedule.png` | Kenney Game Icons (`PNG/White/1x/menuList.png`) | https://kenney.nl/assets/game-icons | Kenney | CC0 1.0 |
+| `assets/icons/ico_gear.png` | Kenney Game Icons (`PNG/White/1x/gear.png`) | https://kenney.nl/assets/game-icons | Kenney | CC0 1.0 |
+| `assets/icons/ico_check.png` | Kenney Game Icons (`PNG/White/1x/checkmark.png`) | https://kenney.nl/assets/game-icons | Kenney | CC0 1.0 |
 | `assets/audio/sfx_click.ogg` | Kenney Interface Sounds (`Audio/click_002.ogg`) | https://kenney.nl/assets/interface-sounds | Kenney | CC0 1.0 |
 | `assets/audio/sfx_select.ogg` | Kenney Interface Sounds (`Audio/select_002.ogg`) | https://kenney.nl/assets/interface-sounds | Kenney | CC0 1.0 |
 | `assets/audio/sfx_toggle.ogg` | Kenney Interface Sounds (`Audio/toggle_001.ogg`) | https://kenney.nl/assets/interface-sounds | Kenney | CC0 1.0 |
@@ -65,6 +68,8 @@
 | `assets/audio/sfx_harvest.ogg` | Kenney Interface Sounds (`Audio/confirmation_003.ogg`) | https://kenney.nl/assets/interface-sounds | Kenney | CC0 1.0 |
 | `assets/audio/sfx_error.ogg` | Kenney Interface Sounds (`Audio/error_004.ogg`) | https://kenney.nl/assets/interface-sounds | Kenney | CC0 1.0 |
 | `assets/audio/sfx_day.ogg` | Kenney Interface Sounds (`Audio/bong_001.ogg`) | https://kenney.nl/assets/interface-sounds | Kenney | CC0 1.0 |
+| `assets/audio/sfx_fault.ogg` | Kenney Interface Sounds (`Audio/glitch_002.ogg`) | https://kenney.nl/assets/interface-sounds | Kenney | CC0 1.0 |
+| `assets/audio/sfx_repair.ogg` | Kenney Interface Sounds (`Audio/confirmation_002.ogg`) | https://kenney.nl/assets/interface-sounds | Kenney | CC0 1.0 |
 | `assets/fonts/NotoSansSC-Subset.otf` | Noto Sans SC Medium (Subset of `NotoSansSC-Medium.otf`) | https://github.com/notofonts/noto-cjk | Google / Adobe (Noto CJK Project) | SIL OFL 1.1 |
 
 ## 字体许可声明（SIL Open Font License 1.1）

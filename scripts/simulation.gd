@@ -6,6 +6,17 @@ signal harvest_happened(cell: Vector2i, crop_name: String, food_gain: int, mat_g
 signal day_changed(new_day: int)
 signal toast_message(text: String, is_error: bool)
 signal outcome_changed(outcome: String, reason: String)
+signal module_faulted(cell: Vector2i, module_name: String, fault_label: String)
+signal module_repaired(cell: Vector2i, module_name: String)
+
+const DUTY_ORDER: Array[String] = ["farm", "cook", "repair", "comm", "rest"]
+const DUTY_NAMES := {
+	"farm": "农耕",
+	"cook": "炊事",
+	"repair": "维修",
+	"comm": "通讯",
+	"rest": "休整",
+}
 
 var config_loader: ConfigLoader
 var grid: GreenhouseGrid
@@ -14,6 +25,7 @@ var grid: GreenhouseGrid
 var materials: int = 180
 var food: int = 24
 var water: float = 100.0
+var hot_meals: int = 2
 var battery_charge: float = 65.0
 var battery_capacity: float = 100.0
 var base_battery_cap: float = 100.0
@@ -57,6 +69,12 @@ var avg_indoor_co2: float = 520.0
 var active_planters: int = 0
 var mature_planters: int = 0
 var total_harvested: int = 0
+var faulted_module_count: int = 0
+var worn_module_count: int = 0
+var total_repairs: int = 0
+var total_cooked_batches: int = 0
+var maintenance_materials_spent: int = 0
+var water_recovery_rate: float = 0.0
 var comm_repair_pct: float = 0.0
 var alive_crew_count: int = 4
 var avg_crew_morale: float = 84.0
@@ -66,8 +84,9 @@ var outcome_reason: String = ""
 # Player crop default
 var selected_crop_id: String = "frost_sprout"
 
-# Crew agents (M0-3 needs + basic duties)
+# Crew agents & shift schedules (M1-4)
 var crew_agents: Array[Dictionary] = []
+var crew_schedules: Array = [] # Array[Array[String]]: [crew_idx][slot_idx] -> duty_id
 var _field_dirty: bool = true
 
 
@@ -84,6 +103,7 @@ func reset() -> void:
 	materials = int(start_res.get("materials", 180))
 	food = int(start_res.get("food", 24))
 	water = float(start_res.get("water", 100.0))
+	hot_meals = 2
 	base_battery_cap = float(start_res.get("base_battery_cap", 100.0))
 	battery_charge = float(start_res.get("battery_charge", 65.0))
 
@@ -114,6 +134,12 @@ func reset() -> void:
 	total_sim_seconds = 0.0
 	thermal_timer = 0.0
 	total_harvested = 0
+	faulted_module_count = 0
+	worn_module_count = 0
+	total_repairs = 0
+	total_cooked_batches = 0
+	maintenance_materials_spent = 0
+	water_recovery_rate = 0.0
 	comm_repair_pct = 0.0
 	game_outcome = "playing"
 	outcome_reason = ""
@@ -134,31 +160,128 @@ func reset() -> void:
 
 func _init_crew_agents() -> void:
 	crew_agents.clear()
+	crew_schedules.clear()
 	var sh := float(crew_rules.get("start_hunger", 84.0))
 	var sw := float(crew_rules.get("start_warmth", 86.0))
 	var sm := float(crew_rules.get("start_morale", 84.0))
+	var slot_cnt := maxi(slots.size(), 4)
 	for idx_c in range(config_loader.crew_defs.size()):
 		var cdef: Dictionary = config_loader.crew_defs[idx_c]
 		var hc: Array = cdef.get("home_cell", [8 + idx_c, 6])
 		var cell := Vector2i(int(hc[0]), int(hc[1]))
 		var pos := grid.cell_to_world_center(cell.x, cell.y)
+		var spec := String(cdef.get("specialty", "repair"))
+		var def_sched: Array = cdef.get("default_schedule", [])
+		var row: Array[String] = []
+		for s_i in range(slot_cnt):
+			var d_id := spec
+			if s_i < def_sched.size():
+				var cand := String(def_sched[s_i])
+				if cand in DUTY_ORDER:
+					d_id = cand
+			row.append(d_id)
+		crew_schedules.append(row)
+
+		var init_duty := row[0] if row.size() > 0 else "farm"
 		crew_agents.append({
 			"id": String(cdef.get("id", "crew_%d" % idx_c)),
 			"name": String(cdef.get("name", "队员")),
 			"role": String(cdef.get("role", "值守")),
+			"specialty": spec,
 			"sprite": String(cdef.get("sprite", "")),
 			"pos": pos,
 			"target": pos,
 			"target_cell": cell,
-			"wait_sec": 0.4 + float(idx_c) * 0.3,
-			"speed": 76.0,
+			"path": [] as Array[Vector2i],
+			"path_goal": cell,
+			"wait_sec": 0.3 + float(idx_c) * 0.25,
+			"speed": 88.0,
 			"accent": cdef.get("accent_color", [0.4, 0.8, 1.0]),
 			"hunger": sh,
 			"warmth": sw,
 			"morale": sm,
 			"alive": true,
-			"state": "巡检",
+			"scheduled_duty": init_duty,
+			"active_duty": init_duty,
+			"work_progress": 0.0,
+			"state": get_duty_label(init_duty),
+			"status_detail": "就位中",
 		})
+
+
+func get_duty_label(duty_id: String) -> String:
+	return String(DUTY_NAMES.get(duty_id, duty_id))
+
+
+func get_crew_schedule(crew_idx: int, s_idx: int) -> String:
+	if crew_idx < 0 or crew_idx >= crew_schedules.size():
+		return "farm"
+	var row: Array = crew_schedules[crew_idx]
+	if s_idx < 0 or s_idx >= row.size():
+		return "farm"
+	return String(row[s_idx])
+
+
+func set_crew_schedule(crew_idx: int, s_idx: int, duty_id: String) -> bool:
+	if crew_idx < 0 or crew_idx >= crew_schedules.size():
+		return false
+	if not (duty_id in DUTY_ORDER):
+		return false
+	var row: Array = crew_schedules[crew_idx]
+	if s_idx < 0 or s_idx >= row.size():
+		return false
+	row[s_idx] = duty_id
+	crew_schedules[crew_idx] = row
+	if s_idx == (slot_index % maxi(slots.size(), 1)) and crew_idx < crew_agents.size():
+		var ag: Dictionary = crew_agents[crew_idx]
+		ag["scheduled_duty"] = duty_id
+		ag["work_progress"] = 0.0
+		ag["path"] = [] as Array[Vector2i]
+		crew_agents[crew_idx] = ag
+	state_changed.emit()
+	return true
+
+
+func cycle_crew_schedule(crew_idx: int, s_idx: int) -> String:
+	var cur := get_crew_schedule(crew_idx, s_idx)
+	var pos := DUTY_ORDER.find(cur)
+	var nxt := DUTY_ORDER[(pos + 1) % DUTY_ORDER.size()]
+	set_crew_schedule(crew_idx, s_idx, nxt)
+	return nxt
+
+
+func apply_schedule_preset(preset_id: String) -> void:
+	var slot_cnt := maxi(slots.size(), 4)
+	for i in range(crew_schedules.size()):
+		var cdef: Dictionary = config_loader.crew_defs[i] if i < config_loader.crew_defs.size() else {}
+		var row: Array[String] = []
+		if preset_id == "emergency_repair":
+			for s_i in range(slot_cnt):
+				row.append("repair" if i != 2 else ("cook" if s_i % 2 == 0 else "repair"))
+		elif preset_id == "all_comm":
+			for s_i in range(slot_cnt):
+				if i == 3 or i == 0:
+					row.append("comm")
+				elif i == 1:
+					row.append("farm" if s_i < 3 else "comm")
+				else:
+					row.append("cook" if s_i == 0 else "comm")
+		else:
+			var def_sched: Array = cdef.get("default_schedule", [])
+			var spec := String(cdef.get("specialty", "farm"))
+			for s_i in range(slot_cnt):
+				var cand := String(def_sched[s_i]) if s_i < def_sched.size() else spec
+				row.append(cand if cand in DUTY_ORDER else spec)
+		crew_schedules[i] = row
+		if i < crew_agents.size():
+			var ag: Dictionary = crew_agents[i]
+			ag["scheduled_duty"] = row[slot_index % slot_cnt]
+			ag["work_progress"] = 0.0
+			ag["path"] = [] as Array[Vector2i]
+			crew_agents[i] = ag
+	var label := "均衡排班" if preset_id == "balanced" else ("紧急抢修排班" if preset_id == "emergency_repair" else "全员冲刺通讯")
+	toast_message.emit("已切换为：%s" % label, false)
+	state_changed.emit()
 
 
 func get_current_slot() -> Dictionary:
@@ -243,6 +366,119 @@ func try_demolish(x: int, y: int) -> Dictionary:
 	toast_message.emit("已拆除 %s（返还 +%d 建材）" % [mod_name, refund], false)
 	state_changed.emit()
 	return {"ok": true, "refund": refund}
+
+
+func trigger_module_fault(x: int, y: int) -> Dictionary:
+	if not grid.in_bounds(x, y):
+		return {"ok": false, "reason": "超出地图边界"}
+	var i := grid.idx(x, y)
+	var mid := grid.module_ids[i]
+	if mid.is_empty():
+		return {"ok": false, "reason": "该格无模块"}
+	if grid.fixed_flags[i] == 1:
+		return {"ok": false, "reason": "固定设施不会常规停机故障"}
+	var mod := config_loader.get_module(mid)
+	grid.module_durability[i] = 0.0
+	grid.module_faulted[i] = 1
+	_field_dirty = true
+	_recompute_power_and_capacity()
+	_recompute_light_and_humidity()
+	_update_telemetry()
+	var mname := String(mod.get("name", mid))
+	var flabel := String(mod.get("fault_label", "运行故障"))
+	module_faulted.emit(Vector2i(x, y), mname, flabel)
+	toast_message.emit("设备故障：%s (%d,%d) %s！" % [mname, x, y, flabel], true)
+	state_changed.emit()
+	return {"ok": true, "module_id": mid, "fault_label": flabel}
+
+
+func get_repair_cost(x: int, y: int, by_crew: bool = false) -> int:
+	if not grid.in_bounds(x, y):
+		return 0
+	var i := grid.idx(x, y)
+	var mid := grid.module_ids[i]
+	if mid.is_empty() or grid.fixed_flags[i] == 1:
+		return 0
+	var mod := config_loader.get_module(mid)
+	var base_cost := int(mod.get("maint_cost", 4))
+	if grid.module_faulted[i] == 1:
+		return maxi(1, int(ceil(float(base_cost) * 0.5))) if by_crew else base_cost
+	var missing_ratio := clampf((100.0 - grid.module_durability[i]) / 100.0, 0.0, 1.0)
+	var scaled := int(ceil(float(base_cost) * missing_ratio))
+	if by_crew:
+		scaled = int(ceil(float(scaled) * 0.5))
+	return maxi(1, scaled)
+
+
+func try_repair_module(x: int, y: int, by_crew: bool = false) -> Dictionary:
+	if game_outcome != "playing":
+		return {"ok": false, "reason": "本局已结束"}
+	if not grid.in_bounds(x, y):
+		return {"ok": false, "reason": "超出地图边界"}
+	var i := grid.idx(x, y)
+	var mid := grid.module_ids[i]
+	if mid.is_empty():
+		return {"ok": false, "reason": "该格无模块"}
+	if grid.fixed_flags[i] == 1:
+		return {"ok": false, "reason": "站内固定设施无需常规维护"}
+	var was_faulted := (grid.module_faulted[i] == 1)
+	if not was_faulted and grid.module_durability[i] >= 98.0:
+		return {"ok": false, "reason": "模块状态完好，无需检修"}
+	var cost := get_repair_cost(x, y, by_crew)
+	if not by_crew:
+		if materials < cost:
+			var r_msg := "检修建材不足（需要 %d）" % cost
+			toast_message.emit(r_msg, true)
+			return {"ok": false, "reason": r_msg}
+		materials -= cost
+		maintenance_materials_spent += cost
+	else:
+		var actual_cost := mini(materials, cost)
+		materials -= actual_cost
+		maintenance_materials_spent += actual_cost
+		cost = actual_cost
+
+	grid.module_durability[i] = 100.0
+	grid.module_faulted[i] = 0
+	total_repairs += 1
+	_field_dirty = true
+	_recompute_power_and_capacity()
+	_recompute_light_and_humidity()
+	_update_telemetry()
+	var mod := config_loader.get_module(mid)
+	var mname := String(mod.get("name", mid))
+	module_repaired.emit(Vector2i(x, y), mname)
+	var act := "抢修恢复" if was_faulted else "保养完成"
+	var who := "维修班" if by_crew else "手动"
+	toast_message.emit("%s%s %s（-%d 建材）" % [who, act, mname, cost], false)
+	state_changed.emit()
+	return {"ok": true, "cost": cost, "was_faulted": was_faulted, "module_name": mname}
+
+
+func toggle_module_enabled(x: int, y: int) -> Dictionary:
+	if game_outcome != "playing":
+		return {"ok": false, "reason": "本局已结束"}
+	if not grid.in_bounds(x, y):
+		return {"ok": false, "reason": "超出地图边界"}
+	var i := grid.idx(x, y)
+	var mid := grid.module_ids[i]
+	if mid.is_empty():
+		return {"ok": false, "reason": "该格无模块"}
+	var mod := config_loader.get_module(mid)
+	if not bool(mod.get("toggleable", false)):
+		var msg := "站内固定设施不可停机"
+		toast_message.emit(msg, true)
+		return {"ok": false, "reason": msg}
+	var new_state := 0 if grid.module_enabled[i] == 1 else 1
+	grid.module_enabled[i] = new_state
+	_field_dirty = true
+	_recompute_power_and_capacity()
+	_recompute_light_and_humidity()
+	_update_telemetry()
+	var mname := String(mod.get("name", mid))
+	toast_message.emit("%s (%d,%d) 已%s" % [mname, x, y, "重新启用" if new_state == 1 else "停机节能"], false)
+	state_changed.emit()
+	return {"ok": true, "enabled": new_state == 1, "module_name": mname}
 
 
 func try_harvest(x: int, y: int) -> Dictionary:
@@ -336,10 +572,13 @@ func step(delta: float) -> void:
 			if day <= target_days:
 				toast_message.emit("进入第 %d 天 · %s" % [day, String(get_current_slot().get("name", "清晨"))], false)
 
-	# 2. Power & battery update
+	# 2. Power, battery & faulted battery leakage update
 	_recompute_power_and_capacity()
 	var prev_eff := power_efficiency
 	var energy_delta := net_power * dt * 0.35
+	var faulted_bats := _count_faulted_modules_of_type("battery")
+	if faulted_bats > 0:
+		energy_delta -= float(faulted_bats) * 0.35 * dt
 	battery_charge = clampf(battery_charge + energy_delta, 0.0, battery_capacity)
 	if net_power < 0.0 and battery_charge <= 0.05:
 		is_brownout = true
@@ -348,11 +587,15 @@ func step(delta: float) -> void:
 		is_brownout = false
 		power_efficiency = 1.0
 
+	# 3. Module wear & fault transition (M1-3)
+	_step_module_maintenance(dt)
+
 	if slot_changed or _field_dirty or absf(prev_eff - power_efficiency) > 0.02:
+		_recompute_power_and_capacity()
 		_recompute_light_and_humidity()
 		_field_dirty = false
 
-	# 3. 4D Microclimate diffusion (Thermal, Humidity, CO2) on fixed interval
+	# 4. 4D Microclimate diffusion (Thermal, Humidity, CO2) on fixed interval
 	thermal_timer += dt
 	while thermal_timer >= thermal_interval:
 		thermal_timer -= thermal_interval
@@ -360,16 +603,86 @@ func step(delta: float) -> void:
 		_step_humidity(thermal_interval)
 		_step_co2(thermal_interval)
 
-	# 4. Crop growth tick
+	# 5. Crop growth & water consumption tick
 	_step_crops(dt)
 
-	# 5. Crew needs, duties & comm tower repair
+	# 6. Crew needs, scheduled duties, pathfinding & comm tower repair (M1-4)
 	_step_crew(dt)
 
-	# 6. Telemetry & Win/Loss evaluation
+	# 7. Telemetry & Win/Loss evaluation
 	_update_telemetry()
 	_evaluate_outcome()
 	state_changed.emit()
+
+
+func _count_faulted_modules_of_type(mod_id: String) -> int:
+	var n := 0
+	var total := grid.width * grid.height
+	for i in range(total):
+		if grid.module_ids[i] == mod_id and grid.module_faulted[i] == 1:
+			n += 1
+	return n
+
+
+func _step_module_maintenance(dt: float) -> void:
+	var outdoor := get_outdoor_temp()
+	var total := grid.width * grid.height
+	for i in range(total):
+		if grid.planter_tended_timer[i] > 0.0:
+			grid.planter_tended_timer[i] = maxf(0.0, grid.planter_tended_timer[i] - dt)
+		var mid := grid.module_ids[i]
+		if mid.is_empty() or grid.fixed_flags[i] == 1:
+			continue
+		if not grid.is_module_operational(i):
+			continue
+		var mod := config_loader.get_module(mid)
+		var base_wear := float(mod.get("wear_per_sec", 0.0))
+		if base_wear <= 0.0:
+			continue
+		var stress := 1.0
+		match mid:
+			"grow_lamp":
+				if grid.humidity[i] > 75.0 or is_brownout:
+					stress = 1.35
+			"heater":
+				if outdoor < -28.0 or grid.humidity[i] > 72.0:
+					stress = 1.30
+			"dehumidifier":
+				if grid.humidity[i] > 70.0:
+					stress = 1.35
+			"battery":
+				if grid.temperature[i] < 4.0:
+					stress *= 1.45
+				if net_power < 0.0:
+					stress *= 1.25
+			"rest_pod":
+				if _is_cell_occupied_by_crew(i % grid.width, i / grid.width):
+					stress = 1.35
+			"planter":
+				if water < 15.0 or grid.temperature[i] < 4.0:
+					stress = 1.25
+
+		var next_dur := maxf(0.0, grid.module_durability[i] - base_wear * stress * dt)
+		grid.module_durability[i] = next_dur
+		if next_dur <= 0.0 and grid.module_faulted[i] == 0:
+			grid.module_faulted[i] = 1
+			_field_dirty = true
+			var cx := i % grid.width
+			var cy := i / grid.width
+			var mname := String(mod.get("name", mid))
+			var flabel := String(mod.get("fault_label", "运行故障"))
+			module_faulted.emit(Vector2i(cx, cy), mname, flabel)
+			toast_message.emit("设备故障：%s (%d,%d) %s！" % [mname, cx, cy, flabel], true)
+
+
+func _is_cell_occupied_by_crew(x: int, y: int) -> bool:
+	for ag in crew_agents:
+		if not bool(ag.get("alive", true)):
+			continue
+		var c := grid.world_to_cell(ag["pos"])
+		if c.x == x and c.y == y:
+			return true
+	return false
 
 
 func _recompute_power_and_capacity() -> void:
@@ -378,9 +691,9 @@ func _recompute_power_and_capacity() -> void:
 	var cap := base_battery_cap
 	var total := grid.width * grid.height
 	for i in range(total):
-		var mid := grid.module_ids[i]
-		if mid.is_empty():
+		if not grid.is_module_operational(i):
 			continue
+		var mid := grid.module_ids[i]
 		var mod := config_loader.get_module(mid)
 		gen += float(mod.get("power_gen", 0.0))
 		use += float(mod.get("power_use", 0.0))
@@ -404,9 +717,9 @@ func _recompute_light_and_humidity() -> void:
 	for y in range(h):
 		for x in range(w):
 			var i := grid.idx(x, y)
-			var mid := grid.module_ids[i]
-			if mid.is_empty():
+			if not grid.is_module_operational(i):
 				continue
+			var mid := grid.module_ids[i]
 			var mod := config_loader.get_module(mid)
 			var l_out := float(mod.get("light_output", 0.0)) * power_efficiency
 			var l_rad := int(mod.get("light_radius", 0))
@@ -423,10 +736,12 @@ func _recompute_light_and_humidity() -> void:
 							if grid.terrain[ni] == GreenhouseGrid.TERRAIN_FLOOR:
 								var falloff := 1.0 - (dist / (float(l_rad) + 1.0))
 								grid.light_level[ni] = clampf(grid.light_level[ni] + l_out * falloff, 0.0, 100.0)
-			# Immediate gentle humidity nudge on module build/demolish for instant feedback
+			# Immediate gentle humidity nudge on module build/demolish/toggle for instant feedback
 			var hum_delta := float(mod.get("humidity_delta", 0.0)) * power_efficiency
 			if absf(hum_delta) > 0.01:
-				var h_rad := 3 if hum_delta < 0.0 else 1
+				var h_rad := int(mod.get("humidity_radius", 3 if hum_delta < 0.0 else 1))
+				if h_rad <= 0:
+					h_rad = 1
 				for dy in range(-h_rad, h_rad + 1):
 					for dx in range(-h_rad, h_rad + 1):
 						var nx := x + dx
@@ -438,7 +753,7 @@ func _recompute_light_and_humidity() -> void:
 							var dist := sqrt(float(dx * dx + dy * dy))
 							if dist <= float(h_rad) + 0.25:
 								var falloff := 1.0 - (dist / (float(h_rad) + 1.2))
-								grid.humidity[ni] = clampf(grid.humidity[ni] + hum_delta * falloff * 0.45, 15.0, 95.0)
+								grid.humidity[ni] = clampf(grid.humidity[ni] + hum_delta * falloff * 0.40, 15.0, 95.0)
 
 
 func _step_humidity(dt: float) -> void:
@@ -455,13 +770,31 @@ func _step_humidity(dt: float) -> void:
 			var mid := grid.module_ids[i]
 			if mid.is_empty():
 				continue
+			# Faulted dehumidifier leaks frost meltwater moisture back into the room
+			if mid == "dehumidifier" and grid.module_faulted[i] == 1:
+				for dy in range(-1, 2):
+					for dx in range(-1, 2):
+						var nx := x + dx
+						var ny := y + dy
+						if grid.in_bounds(nx, ny):
+							var ni := grid.idx(nx, ny)
+							if grid.terrain[ni] == GreenhouseGrid.TERRAIN_FLOOR:
+								var leak_rate := 10.0 if (dx == 0 and dy == 0) else 5.5
+								grid.humidity_scratch[ni] += leak_rate * dt * 0.45
+				continue
+			if not grid.is_module_operational(i):
+				continue
 			var mod := config_loader.get_module(mid)
 			var hum_delta := float(mod.get("humidity_delta", 0.0)) * power_efficiency
 			if absf(hum_delta) <= 0.01:
 				continue
-			if mid == "dehumidifier" and power_efficiency > 0.2:
-				water_recovered += 0.35 * power_efficiency * dt
-			var h_rad := 3 if hum_delta < 0.0 else 1
+			var w_rec := float(mod.get("water_recover_per_sec", 0.0))
+			if w_rec > 0.0 and power_efficiency > 0.2:
+				var hum_scale := clampf(grid.humidity[i] / 52.0, 0.35, 1.65)
+				water_recovered += w_rec * hum_scale * power_efficiency * dt
+			var h_rad := int(mod.get("humidity_radius", 3 if hum_delta < 0.0 else 1))
+			if h_rad <= 0:
+				h_rad = 1
 			for dy in range(-h_rad, h_rad + 1):
 				for dx in range(-h_rad, h_rad + 1):
 					var nx := x + dx
@@ -475,6 +808,7 @@ func _step_humidity(dt: float) -> void:
 					if dist <= float(h_rad) + 0.25:
 						var falloff := 1.0 - (dist / (float(h_rad) + 1.2))
 						grid.humidity_scratch[ni] += hum_delta * falloff * dt * 0.28
+	water_recovery_rate = water_recovered / maxf(dt, 0.001)
 	if water_recovered > 0.0:
 		water = minf(200.0, water + water_recovered)
 
@@ -498,7 +832,6 @@ func _step_humidity(dt: float) -> void:
 			var diffused := center
 			if cnt_nb > 0.0:
 				diffused = center + ((sum_nb / cnt_nb) - center) * clampf(0.18 * dt * 3.5, 0.0, 0.4)
-			# Gentle equilibration toward indoor baseline 54%
 			diffused = lerpf(diffused, 54.0, clampf(0.03 * dt, 0.0, 0.15))
 			grid.humidity[i] = clampf(diffused, 15.0, 95.0)
 
@@ -527,18 +860,24 @@ func _step_co2(dt: float) -> void:
 					if grid.terrain[ni] == GreenhouseGrid.TERRAIN_FLOOR:
 						grid.co2_scratch[ni] += 14.0 * dt
 
-	# Modules & growing crops affect local CO2
+	# Operational modules & growing crops affect local CO2
 	for y in range(h):
 		for x in range(w):
 			var i := grid.idx(x, y)
-			var mid := grid.module_ids[i]
-			if mid.is_empty():
+			if not grid.is_module_operational(i):
 				continue
-			if mid == "planter" and not grid.crop_ids[i].is_empty() and grid.crop_progress[i] < 1.0:
-				var photo := clampf(grid.light_level[i] / 50.0, 0.15, 1.4)
-				grid.co2_scratch[i] -= 14.0 * photo * dt
-			elif mid == "kitchen_hub" or mid == "reactor":
-				grid.co2_scratch[i] += 12.0 * dt
+			var mid := grid.module_ids[i]
+			var mod := config_loader.get_module(mid)
+			var co2_d := float(mod.get("co2_delta", 0.0))
+			if mid == "planter":
+				if not grid.crop_ids[i].is_empty() and grid.crop_progress[i] < 1.0:
+					var photo := clampf(grid.light_level[i] / 50.0, 0.15, 1.4)
+					grid.co2_scratch[i] += co2_d * photo * dt
+			elif mid == "dehumidifier":
+				# Dehumidifier air-circulation gently pulls local CO2 toward healthy 560 ppm
+				grid.co2_scratch[i] = lerpf(grid.co2_scratch[i], 560.0, clampf(0.18 * power_efficiency * dt, 0.0, 0.35))
+			elif absf(co2_d) > 0.01:
+				grid.co2_scratch[i] += co2_d * power_efficiency * dt
 
 	var dirs: Array[Vector2i] = [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]
 	for y in range(h):
@@ -560,7 +899,6 @@ func _step_co2(dt: float) -> void:
 			var diffused := center
 			if cnt_nb > 0.0:
 				diffused = center + ((sum_nb / cnt_nb) - center) * clampf(0.22 * dt * 3.5, 0.0, 0.45)
-			# Slow ventilation exchange with ambient 420 ppm
 			diffused = lerpf(diffused, 420.0, clampf(0.025 * dt, 0.0, 0.15))
 			grid.co2_level[i] = clampf(diffused, 180.0, 1500.0)
 
@@ -577,11 +915,13 @@ func _step_thermal(dt: float) -> void:
 	for y in range(h):
 		for x in range(w):
 			var i := grid.idx(x, y)
-			var mid := grid.module_ids[i]
-			if mid.is_empty():
+			if not grid.is_module_operational(i):
 				continue
+			var mid := grid.module_ids[i]
 			var mod := config_loader.get_module(mid)
 			var heat_out := float(mod.get("heat_output", 0.0)) * power_efficiency
+			if mid == "battery" and net_power < 0.0 and battery_charge > 0.1:
+				heat_out *= 1.7
 			var heat_rad := int(mod.get("heat_radius", 0))
 			if heat_out <= 0.0 or heat_rad <= 0:
 				continue
@@ -645,12 +985,14 @@ func compute_crop_growth_factors(cell_idx: int) -> Dictionary:
 	var cid := grid.crop_ids[cell_idx]
 	var crop := config_loader.get_crop(cid)
 	if crop.is_empty():
-		return {"total": 0.0, "temp": 0.0, "light": 0.0, "humidity": 0.0, "co2": 0.0, "frozen": false}
+		return {"total": 0.0, "temp": 0.0, "light": 0.0, "humidity": 0.0, "co2": 0.0, "water": 1.0, "tend": 1.0, "frozen": false, "faulted": false}
+	if not grid.is_module_operational(cell_idx):
+		return {"total": 0.0, "temp": 0.0, "light": 0.0, "humidity": 0.0, "co2": 0.0, "water": 0.0, "tend": 1.0, "frozen": false, "faulted": grid.module_faulted[cell_idx] == 1}
 
 	var local_temp := grid.temperature[cell_idx]
 	var min_t := float(crop.get("min_temp", 4.0))
 	if local_temp < min_t:
-		return {"total": 0.0, "temp": 0.0, "light": 0.0, "humidity": 0.0, "co2": 0.0, "frozen": true}
+		return {"total": 0.0, "temp": 0.0, "light": 0.0, "humidity": 0.0, "co2": 0.0, "water": 1.0, "tend": 1.0, "frozen": true, "faulted": false}
 
 	var ideal_min := float(crop.get("ideal_min", 12.0))
 	var ideal_max := float(crop.get("ideal_max", 24.0))
@@ -685,27 +1027,38 @@ func compute_crop_growth_factors(cell_idx: int) -> Dictionary:
 	else:
 		co2_factor = lerpf(1.18, 0.82, clampf((local_co2 - 1100.0) / 400.0, 0.0, 1.0))
 
+	var water_factor := 1.0 if water >= 5.0 else (0.70 if water >= 1.0 else 0.42)
+	var tend_bonus := float(crew_rules.get("farm_tend_bonus", 0.35))
+	var tend_factor := (1.0 + tend_bonus) if grid.planter_tended_timer[cell_idx] > 0.0 else 1.0
+
 	return {
-		"total": temp_factor * light_factor * hum_factor * co2_factor,
+		"total": temp_factor * light_factor * hum_factor * co2_factor * water_factor * tend_factor,
 		"temp": temp_factor,
 		"light": light_factor,
 		"humidity": hum_factor,
 		"co2": co2_factor,
+		"water": water_factor,
+		"tend": tend_factor,
 		"frozen": false,
+		"faulted": false,
 	}
 
 
 func get_cell_growth_rate(x: int, y: int) -> Dictionary:
 	if not grid.in_bounds(x, y):
-		return {"total": 0.0, "temp": 0.0, "light": 0.0, "humidity": 0.0, "co2": 0.0, "frozen": false}
+		return {"total": 0.0, "temp": 0.0, "light": 0.0, "humidity": 0.0, "co2": 0.0, "water": 1.0, "tend": 1.0, "frozen": false, "faulted": false}
 	return compute_crop_growth_factors(grid.idx(x, y))
 
 
 func _step_crops(dt: float) -> void:
 	var day_sec := slot_duration * float(slots.size())
+	var planter_mod := config_loader.get_module("planter")
+	var water_use_rate := float(planter_mod.get("water_use_per_sec", 0.14))
 	var total := grid.width * grid.height
 	for i in range(total):
 		if grid.module_ids[i] != "planter":
+			continue
+		if not grid.is_module_operational(i):
 			continue
 		var cid := grid.crop_ids[i]
 		if cid.is_empty():
@@ -721,6 +1074,7 @@ func _step_crops(dt: float) -> void:
 			if grid.temperature[i] < 0.0:
 				grid.crop_frost_damage[i] = minf(1.0, grid.crop_frost_damage[i] + dt * 0.04)
 			continue
+		water = maxf(0.0, water - water_use_rate * dt)
 		var grow_sec := maxf(float(crop.get("growth_days", 1.5)) * day_sec, 10.0)
 		var delta_prog := (dt / grow_sec) * float(factors["total"])
 		grid.crop_progress[i] = minf(1.0, grid.crop_progress[i] + delta_prog)
@@ -734,13 +1088,15 @@ func _find_first_module_cell(module_id: String) -> Vector2i:
 	return Vector2i(-1, -1)
 
 
-func _find_nearest_module_cell(from_pos: Vector2, target_ids: Array[String]) -> Vector2i:
+func _find_nearest_operational_module_cell(from_pos: Vector2, target_ids: Array[String]) -> Vector2i:
 	var best := Vector2i(-1, -1)
 	var best_d := 1e12
 	for y in range(grid.height):
 		for x in range(grid.width):
-			var mid := grid.module_ids[grid.idx(x, y)]
-			if mid in target_ids:
+			var i := grid.idx(x, y)
+			if not grid.is_module_operational(i):
+				continue
+			if grid.module_ids[i] in target_ids:
 				var c := grid.cell_to_world_center(x, y)
 				var d := from_pos.distance_squared_to(c)
 				if d < best_d:
@@ -764,6 +1120,54 @@ func _find_mature_planter_cell(from_pos: Vector2) -> Vector2i:
 	return best
 
 
+func _find_growing_planter_cell(from_pos: Vector2) -> Vector2i:
+	var best := Vector2i(-1, -1)
+	var best_score := 1e12
+	for y in range(grid.height):
+		for x in range(grid.width):
+			var i := grid.idx(x, y)
+			if grid.module_ids[i] == "planter" and grid.is_module_operational(i) and grid.crop_progress[i] < 1.0:
+				var c := grid.cell_to_world_center(x, y)
+				var d := from_pos.distance_to(c)
+				# Prefer untended planters first
+				var penalty := 400.0 if grid.planter_tended_timer[i] > 1.0 else 0.0
+				var score := d + penalty
+				if score < best_score:
+					best_score = score
+					best = Vector2i(x, y)
+	return best
+
+
+func _find_faulted_module_cell(from_pos: Vector2) -> Vector2i:
+	var best := Vector2i(-1, -1)
+	var best_d := 1e12
+	for y in range(grid.height):
+		for x in range(grid.width):
+			var i := grid.idx(x, y)
+			if not grid.module_ids[i].is_empty() and grid.module_faulted[i] == 1:
+				var c := grid.cell_to_world_center(x, y)
+				var d := from_pos.distance_squared_to(c)
+				if d < best_d:
+					best_d = d
+					best = Vector2i(x, y)
+	return best
+
+
+func _find_worn_module_cell(from_pos: Vector2, threshold: float = 78.0) -> Vector2i:
+	var best := Vector2i(-1, -1)
+	var best_score := 1e12
+	for y in range(grid.height):
+		for x in range(grid.width):
+			var i := grid.idx(x, y)
+			if not grid.module_ids[i].is_empty() and grid.fixed_flags[i] == 0 and grid.module_faulted[i] == 0 and grid.module_durability[i] < threshold:
+				var c := grid.cell_to_world_center(x, y)
+				var score := grid.module_durability[i] * 8.0 + from_pos.distance_to(c)
+				if score < best_score:
+					best_score = score
+					best = Vector2i(x, y)
+	return best
+
+
 func _step_crew(dt: float) -> void:
 	var hunger_decay := float(crew_rules.get("hunger_decay_per_sec", 0.42))
 	var eat_thresh := float(crew_rules.get("eat_threshold", 48.0))
@@ -780,11 +1184,15 @@ func _step_crew(dt: float) -> void:
 	var m_rec := float(crew_rules.get("morale_recovery_per_sec", 0.16))
 	var m_cold := float(crew_rules.get("morale_cold_penalty", 0.65))
 	var m_hungry := float(crew_rules.get("morale_hungry_penalty", 0.75))
-	var repair_rate := float(crew_rules.get("comm_repair_rate_per_sec", 0.22))
+	var repair_rate := float(crew_rules.get("comm_repair_rate_per_sec", 0.24))
+	var mod_repair_rate := float(crew_rules.get("module_repair_rate_per_sec", 28.0))
+	var cook_batch_sec := float(crew_rules.get("cook_batch_sec", 5.5))
+	var max_meals := int(crew_rules.get("max_hot_meals", 12))
 
 	var kitchen_cell := _find_first_module_cell("kitchen_hub")
 	var comm_cell := _find_first_module_cell("comm_tower")
 	var r := grid.indoor_rect
+	var cur_slot := slot_index % maxi(slots.size(), 1)
 
 	for idx_c in range(crew_agents.size()):
 		var agent: Dictionary = crew_agents[idx_c]
@@ -795,10 +1203,12 @@ func _step_crew(dt: float) -> void:
 		var cell := grid.world_to_cell(pos)
 		var local_temp := avg_indoor_temp
 		var local_mod := ""
+		var local_mod_ok := false
 		if grid.in_bounds(cell.x, cell.y):
 			var ci := grid.idx(cell.x, cell.y)
 			local_temp = grid.temperature[ci]
 			local_mod = grid.module_ids[ci]
+			local_mod_ok = grid.is_module_operational(ci)
 
 		# 1. Update hunger, warmth, morale
 		var hunger := clampf(float(agent["hunger"]) - hunger_decay * dt, 0.0, 100.0)
@@ -813,7 +1223,8 @@ func _step_crew(dt: float) -> void:
 		else:
 			warmth -= w_loss * 0.18 * dt
 
-		var at_rest_pod := (local_mod == "rest_pod")
+		# Only operational rest_pod provides warmth & morale bonus (M1-3 fault coupling!)
+		var at_rest_pod := (local_mod == "rest_pod" and local_mod_ok)
 		if at_rest_pod:
 			warmth += rest_w_bonus * power_efficiency * dt
 			morale += rest_m_bonus * dt
@@ -835,10 +1246,12 @@ func _step_crew(dt: float) -> void:
 			agent["morale"] = morale
 			agent["alive"] = false
 			agent["state"] = "倒下"
+			agent["status_detail"] = "已失能"
+			agent["work_progress"] = 0.0
+			agent["path"] = [] as Array[Vector2i]
 			crew_agents[idx_c] = agent
 			var cause := "饥饿" if hunger <= 0.0 else "失温"
 			toast_message.emit("警告：%s 因%s倒下！" % [String(agent["name"]), cause], true)
-			# Morale shock to surviving crew
 			for j in range(crew_agents.size()):
 				var other: Dictionary = crew_agents[j]
 				if bool(other["alive"]):
@@ -846,72 +1259,236 @@ func _step_crew(dt: float) -> void:
 					crew_agents[j] = other
 			continue
 
-		# 2. Decide priority duty & target
-		var duty := "巡检"
+		# 2. Decide active duty (survival override -> scheduled shift)
+		var scheduled := get_crew_schedule(idx_c, cur_slot)
+		agent["scheduled_duty"] = scheduled
+		var active_duty := scheduled
+		var duty_label := get_duty_label(scheduled)
+		var detail := "就位中"
 		var desired_cell: Vector2i = agent.get("target_cell", cell)
-		var need_eat := hunger <= eat_thresh and food >= eat_cost and kitchen_cell.x >= 0
-		var need_warm := warmth <= 45.0
+		var work_prog := float(agent.get("work_progress", 0.0))
+		var spec_mult := 1.35 if String(agent.get("specialty", "")) == scheduled else 1.0
+		var morale_mult := lerpf(0.50, 1.18, morale / 100.0)
+
+		var can_eat_now := (hot_meals > 0 and food >= 1) or (food >= eat_cost)
+		var need_eat := hunger <= eat_thresh and can_eat_now and kitchen_cell.x >= 0
+		var need_warm := warmth <= 40.0
 
 		if need_eat:
-			duty = "进食"
+			active_duty = "eat"
+			duty_label = "进食"
+			detail = "前往炊事舱用餐"
 			desired_cell = kitchen_cell
 		elif need_warm:
-			duty = "取暖"
-			var warm_spot := _find_nearest_module_cell(pos, ["rest_pod", "heater", "reactor"])
+			active_duty = "warm"
+			duty_label = "取暖"
+			detail = "前往热源取暖"
+			var warm_spot := _find_nearest_operational_module_cell(pos, ["rest_pod", "heater", "reactor"])
 			if warm_spot.x >= 0:
 				desired_cell = warm_spot
 		else:
-			var cid := String(agent["id"])
-			var mature_p := _find_mature_planter_cell(pos)
-			if (cid == "su_nuan" or cid == "chen_mo") and mature_p.x >= 0:
-				duty = "收获"
-				desired_cell = mature_p
-			elif cid == "ye_qing" and comm_cell.x >= 0 and comm_repair_pct < 100.0:
-				duty = "修通讯"
-				desired_cell = comm_cell
-			elif cid == "lin_han" and comm_cell.x >= 0 and comm_repair_pct < 100.0 and not is_brownout:
-				duty = "修通讯"
-				desired_cell = comm_cell
-			else:
-				duty = "巡检"
+			match scheduled:
+				"farm":
+					var mature_p := _find_mature_planter_cell(pos)
+					if mature_p.x >= 0:
+						duty_label = "农耕·收获"
+						detail = "收获成熟作物"
+						desired_cell = mature_p
+					else:
+						var grow_p := _find_growing_planter_cell(pos)
+						if grow_p.x >= 0:
+							duty_label = "农耕·照料"
+							detail = "照料提速+35%"
+							desired_cell = grow_p
+						else:
+							duty_label = "农耕·待命"
+							detail = "无种植架"
+				"cook":
+					if kitchen_cell.x >= 0:
+						desired_cell = kitchen_cell
+						if hot_meals < max_meals and food >= 1:
+							duty_label = "炊事·备餐"
+							detail = "烹制热餐 (%d/%d)" % [hot_meals, max_meals]
+						else:
+							duty_label = "炊事·保温"
+							detail = "热餐已满 (%d/%d)" % [hot_meals, max_meals]
+					else:
+						duty_label = "炊事·待命"
+						detail = "无炊事舱"
+				"repair":
+					var fault_c := _find_faulted_module_cell(pos)
+					if fault_c.x >= 0:
+						duty_label = "维修·抢修"
+						var fmod := config_loader.get_module(grid.module_ids[grid.idx(fault_c.x, fault_c.y)])
+						detail = "抢修%s" % String(fmod.get("name", "设备"))
+						desired_cell = fault_c
+					else:
+						var worn_c := _find_worn_module_cell(pos, 78.0)
+						if worn_c.x >= 0:
+							duty_label = "维修·保养"
+							var wmod := config_loader.get_module(grid.module_ids[grid.idx(worn_c.x, worn_c.y)])
+							detail = "保养%s" % String(wmod.get("name", "设备"))
+							desired_cell = worn_c
+						else:
+							duty_label = "维修·巡检"
+							detail = "巡检站内设备"
+				"comm":
+					if comm_cell.x >= 0 and comm_repair_pct < 100.0:
+						duty_label = "通讯·修复"
+						detail = "修复通讯 %.0f%%" % comm_repair_pct
+						desired_cell = comm_cell
+					else:
+						duty_label = "通讯·值守"
+						detail = "信号待命"
+				"rest":
+					var pod_c := _find_nearest_operational_module_cell(pos, ["rest_pod", "heater", "reactor"])
+					if pod_c.x >= 0:
+						desired_cell = pod_c
+					duty_label = "休整"
+					detail = "休息舱恢复中"
 
-		var target_pos := grid.cell_to_world_center(desired_cell.x, desired_cell.y)
-		var dist := pos.distance_to(target_pos)
-		if dist > 6.0:
+		# 3. Real grid pathfinding & waypoint movement (M1-4)
+		var path: Array = agent.get("path", [])
+		var prev_goal: Vector2i = agent.get("path_goal", cell)
+		if desired_cell != prev_goal or (cell != desired_cell and path.is_empty()):
+			path = grid.find_path(cell, desired_cell)
+			prev_goal = desired_cell
+			work_prog = 0.0
+
+		var arrived := false
+		if path.size() > 0:
+			var next_wp: Vector2i = path[0]
+			var wp_pos := grid.cell_to_world_center(next_wp.x, next_wp.y)
 			var step_len := float(agent["speed"]) * dt
-			pos = pos.move_toward(target_pos, step_len)
+			pos = pos.move_toward(wp_pos, step_len)
+			if pos.distance_to(wp_pos) <= 4.5:
+				pos = wp_pos
+				path.remove_at(0)
+				if path.is_empty():
+					arrived = true
 		else:
-			# Perform arrival action
-			if duty == "进食" and food >= eat_cost:
-				food -= eat_cost
-				hunger = minf(100.0, hunger + eat_hunger)
-				warmth = minf(100.0, warmth + eat_warmth)
-				morale = minf(100.0, morale + eat_morale)
-			elif duty == "收获":
-				try_harvest(desired_cell.x, desired_cell.y)
-			elif duty == "修通讯" and power_efficiency >= 0.5:
-				var morale_mult := lerpf(0.45, 1.15, morale / 100.0)
-				var role_mult := 1.35 if String(agent["id"]) == "ye_qing" else 0.75
-				comm_repair_pct = minf(100.0, comm_repair_pct + repair_rate * morale_mult * role_mult * power_efficiency * dt)
-			elif duty == "巡检":
-				var wsec := float(agent["wait_sec"]) - dt
-				if wsec <= 0.0:
-					var seed_val: int = int(total_sim_seconds * 13.0) + idx_c * 37 + day * 11
-					var tx: int = r.position.x + 1 + (absi(seed_val * 7 + idx_c * 3) % maxi(r.size.x - 2, 1))
-					var ty: int = r.position.y + 1 + (absi(seed_val * 5 + idx_c * 5) % maxi(r.size.y - 2, 1))
-					desired_cell = Vector2i(tx, ty)
-					agent["wait_sec"] = 1.6 + float(idx_c % 3) * 0.5
+			var target_pos := grid.cell_to_world_center(desired_cell.x, desired_cell.y)
+			if pos.distance_to(target_pos) > 5.0:
+				pos = pos.move_toward(target_pos, float(agent["speed"]) * dt)
+			else:
+				arrived = true
+
+		# 4. Perform arrival job execution
+		if arrived:
+			if active_duty == "eat":
+				if hot_meals > 0 and food >= 1:
+					hot_meals -= 1
+					food -= 1
+					hunger = minf(100.0, hunger + eat_hunger + 8.0)
+					warmth = minf(100.0, warmth + eat_warmth + 10.0)
+					morale = minf(100.0, morale + eat_morale + 6.0)
+					detail = "享用热餐"
+				elif food >= eat_cost:
+					food -= eat_cost
+					hunger = minf(100.0, hunger + eat_hunger)
+					warmth = minf(100.0, warmth + eat_warmth)
+					morale = minf(100.0, morale + eat_morale)
+					detail = "进食口粮"
+				work_prog = 0.0
+			elif active_duty == "warm":
+				detail = "取暖恢复 %.0f%%" % warmth
+				work_prog = clampf(warmth / 100.0, 0.0, 1.0)
+			elif active_duty == "farm":
+				if grid.in_bounds(desired_cell.x, desired_cell.y):
+					var pi := grid.idx(desired_cell.x, desired_cell.y)
+					if grid.module_ids[pi] == "planter" and grid.crop_progress[pi] >= 1.0:
+						work_prog += (dt / 0.65) * spec_mult
+						if work_prog >= 1.0:
+							try_harvest(desired_cell.x, desired_cell.y)
+							work_prog = 0.0
+					elif grid.module_ids[pi] == "planter" and grid.is_module_operational(pi):
+						grid.planter_tended_timer[pi] = 4.5
+						work_prog += (dt / 3.5) * spec_mult
+						if work_prog >= 1.0:
+							work_prog = 0.0
+							# Cycle to next planter or patrol
+							var next_p := _find_growing_planter_cell(pos + Vector2(16, 16))
+							if next_p.x >= 0:
+								desired_cell = next_p
+								path = grid.find_path(cell, desired_cell)
+								prev_goal = desired_cell
+					else:
+						desired_cell = _pick_patrol_cell(r, idx_c, agent, dt)
+			elif active_duty == "cook":
+				if hot_meals < max_meals and food >= 1:
+					work_prog += (dt / cook_batch_sec) * spec_mult * morale_mult * maxf(power_efficiency, 0.4)
+					if work_prog >= 1.0:
+						work_prog = 0.0
+						hot_meals = mini(max_meals, hot_meals + 1)
+						total_cooked_batches += 1
+						for j in range(crew_agents.size()):
+							var mate: Dictionary = crew_agents[j]
+							if bool(mate["alive"]):
+								mate["morale"] = minf(100.0, float(mate["morale"]) + 1.2)
+								crew_agents[j] = mate
+						morale = minf(100.0, morale + 1.2)
 				else:
-					agent["wait_sec"] = wsec
+					work_prog = 1.0
+					morale = minf(100.0, morale + 0.12 * dt)
+			elif active_duty == "repair":
+				if grid.in_bounds(desired_cell.x, desired_cell.y):
+					var ri := grid.idx(desired_cell.x, desired_cell.y)
+					if not grid.module_ids[ri].is_empty() and grid.module_faulted[ri] == 1:
+						work_prog += (dt / 3.2) * spec_mult * morale_mult
+						if work_prog >= 1.0:
+							try_repair_module(desired_cell.x, desired_cell.y, true)
+							work_prog = 0.0
+					elif not grid.module_ids[ri].is_empty() and grid.fixed_flags[ri] == 0 and grid.module_durability[ri] < 99.0:
+						var add_dur := mod_repair_rate * spec_mult * morale_mult * dt
+						grid.module_durability[ri] = minf(100.0, grid.module_durability[ri] + add_dur)
+						work_prog = clampf(grid.module_durability[ri] / 100.0, 0.0, 1.0)
+						if grid.module_durability[ri] >= 99.5:
+							grid.module_durability[ri] = 100.0
+							if materials > 0:
+								materials -= 1
+								maintenance_materials_spent += 1
+							total_repairs += 1
+							work_prog = 0.0
+					else:
+						work_prog = 0.0
+						desired_cell = _pick_patrol_cell(r, idx_c, agent, dt)
+			elif active_duty == "comm":
+				if power_efficiency >= 0.45 and comm_repair_pct < 100.0:
+					comm_repair_pct = minf(100.0, comm_repair_pct + repair_rate * morale_mult * spec_mult * power_efficiency * dt)
+					work_prog = clampf(comm_repair_pct / 100.0, 0.0, 1.0)
+				else:
+					detail = "电力不足暂停" if power_efficiency < 0.45 else "通讯已修复"
+					work_prog = clampf(comm_repair_pct / 100.0, 0.0, 1.0)
+			elif active_duty == "rest":
+				warmth = minf(100.0, warmth + 0.55 * dt)
+				morale = minf(100.0, morale + 0.35 * dt)
+				work_prog = clampf((warmth + morale) * 0.005, 0.0, 1.0)
 
 		agent["pos"] = pos
 		agent["target_cell"] = desired_cell
 		agent["target"] = grid.cell_to_world_center(desired_cell.x, desired_cell.y)
+		agent["path"] = path
+		agent["path_goal"] = prev_goal
 		agent["hunger"] = hunger
 		agent["warmth"] = warmth
 		agent["morale"] = morale
-		agent["state"] = duty
+		agent["active_duty"] = active_duty
+		agent["work_progress"] = clampf(work_prog, 0.0, 1.0)
+		agent["state"] = duty_label
+		agent["status_detail"] = detail
 		crew_agents[idx_c] = agent
+
+
+func _pick_patrol_cell(r: Rect2i, idx_c: int, agent: Dictionary, dt: float) -> Vector2i:
+	var wsec := float(agent.get("wait_sec", 0.5)) - dt
+	if wsec <= 0.0:
+		var seed_val: int = int(total_sim_seconds * 13.0) + idx_c * 37 + day * 11
+		var tx: int = r.position.x + 1 + (absi(seed_val * 7 + idx_c * 3) % maxi(r.size.x - 2, 1))
+		var ty: int = r.position.y + 1 + (absi(seed_val * 5 + idx_c * 5) % maxi(r.size.y - 2, 1))
+		agent["wait_sec"] = 1.6 + float(idx_c % 3) * 0.5
+		return Vector2i(tx, ty)
+	agent["wait_sec"] = wsec
+	return agent.get("target_cell", Vector2i(r.position.x + 2, r.position.y + 2))
 
 
 func _update_telemetry() -> void:
@@ -924,6 +1501,8 @@ func _update_telemetry() -> void:
 	var t_max := -999.0
 	var planters := 0
 	var mature := 0
+	var faulted_n := 0
+	var worn_n := 0
 	var total := grid.width * grid.height
 	for i in range(total):
 		if grid.terrain[i] == GreenhouseGrid.TERRAIN_FLOOR:
@@ -937,10 +1516,16 @@ func _update_telemetry() -> void:
 				t_min = tv
 			if tv > t_max:
 				t_max = tv
-		if grid.module_ids[i] == "planter":
-			planters += 1
-			if grid.crop_progress[i] >= 1.0:
-				mature += 1
+		var mid := grid.module_ids[i]
+		if not mid.is_empty():
+			if grid.module_faulted[i] == 1:
+				faulted_n += 1
+			elif grid.fixed_flags[i] == 0 and grid.module_durability[i] < 70.0:
+				worn_n += 1
+			if mid == "planter":
+				planters += 1
+				if grid.crop_progress[i] >= 1.0:
+					mature += 1
 	if cnt > 0:
 		avg_indoor_temp = sum_t / float(cnt)
 		avg_indoor_light = sum_l / float(cnt)
@@ -950,6 +1535,8 @@ func _update_telemetry() -> void:
 		max_indoor_temp = t_max
 	active_planters = planters
 	mature_planters = mature
+	faulted_module_count = faulted_n
+	worn_module_count = worn_n
 
 	var alive_n := 0
 	var sum_m := 0.0

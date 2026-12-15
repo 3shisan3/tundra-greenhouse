@@ -51,7 +51,11 @@
     "morale_recovery_per_sec": 0.16,
     "morale_cold_penalty": 0.65,
     "morale_hungry_penalty": 0.75,
-    "comm_repair_rate_per_sec": 0.22
+    "comm_repair_rate_per_sec": 0.24,
+    "module_repair_rate_per_sec": 28.0,
+    "cook_batch_sec": 5.5,
+    "max_hot_meals": 12,
+    "farm_tend_bonus": 0.35
   },
   "fixed_facilities": [
     { "id": "reactor", "x": 4, "y": 6 },
