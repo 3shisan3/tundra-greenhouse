@@ -5,15 +5,15 @@
   "tech": "Godot 4.7.2 + GDScript（2D / gl_compatibility / Web nothreads 导出）",
   "size": "XL",
   "phase": "M1",
-  "milestone": "M0 收口（M0-4 完整基础 HUD 与交互音效、M0-5 Headless 76 项自检与 Playwright 31 项全交互+60s 稳态）并交付 M1-1（温/湿/CO2/光四维微气候联动与四层视图）、M1-2（6 种作物阵容与按格换种）",
+  "milestone": "完成 M1-3（6 类功能模块独立环境联动、耐久磨损/故障态、F 检修与 E 启停）与 M1-4（4 名队员 4 时段农耕/炊事/维修/通讯/休整排班、网格寻路执行与实时作业状态）",
   "repo": "3shisan3/tundra-greenhouse",
   "url": "https://3shisan3.github.io/tundra-greenhouse/",
   "artifact": "docs/index.html",
   "deploy_status": "ok",
-  "next_step": "实现 M1-3（6 类功能模块完整特性联动、维护消耗与故障态）与 M1-4（4 名队员工作排班系统与任务寻路执行）",
+  "next_step": "实现 M1-5（极地寒潮风暴/供电过载/设备故障周期预告与应急抢修）与 M1-6（生鲜保质期、热餐烹制加工与低温延缓腐败）",
   "blocked": false,
   "blocked_reason": "",
-  "shifts": 2,
+  "shifts": 3,
   "started_at": "2026-12-14T03:21:25+08:00",
-  "updated_at": "2026-12-15T03:43:06+08:00"
+  "updated_at": "2026-12-15T18:38:30+08:00"
 }
