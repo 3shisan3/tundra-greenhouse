@@ -309,10 +309,10 @@ func find_path(start: Vector2i, goal: Vector2i) -> Array[Vector2i]:
 				continue
 			if terrain[ni] != TERRAIN_FLOOR and ni != goal_i:
 				continue
-			# Open aisles cost 1.0; stepping across modules costs 3.2 so crew naturally route around equipment
+			# Open aisles cost 1.0; stepping across modules costs 3.2; thermal_wall acts as a partition (18.0)
 			var step_cost := 1.0
 			if ni != goal_i and not module_ids[ni].is_empty():
-				step_cost = 3.2
+				step_cost = 18.0 if module_ids[ni] == "thermal_wall" else 3.2
 			var nd := best_d + step_cost
 			if nd < dist[ni]:
 				dist[ni] = nd
@@ -351,12 +351,31 @@ func get_wall_kind_name(wk: int) -> String:
 			return "复合隔热舱壁"
 
 
+func get_tile_insulation(i: int) -> float:
+	if i < 0 or i >= module_ids.size():
+		return 0.0
+	var mid := module_ids[i]
+	if mid.is_empty() or config_loader == null:
+		return 0.0
+	var mod := config_loader.get_module(mid)
+	var ins := float(mod.get("insulation_factor", 0.0))
+	if ins <= 0.0:
+		return 0.0
+	if is_module_operational(i):
+		return ins
+	return ins * 0.22
+
+
 func get_boundary_exposure(x: int, y: int) -> Dictionary:
 	var touches_wall := false
 	var touches_window := false
 	var touches_airlock := false
 	var wall_count := 0
+	var shield_count := 0
+	var self_ins := 0.0
 	if in_bounds(x, y) and terrain[idx(x, y)] == TERRAIN_FLOOR:
+		var self_i := idx(x, y)
+		self_ins = get_tile_insulation(self_i)
 		for d: Vector2i in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:
 			var nx: int = x + d.x
 			var ny: int = y + d.y
@@ -370,6 +389,8 @@ func get_boundary_exposure(x: int, y: int) -> Dictionary:
 					touches_window = true
 				elif wall_kind[ni] == WALL_AIRLOCK:
 					touches_airlock = true
+			elif terrain[ni] == TERRAIN_FLOOR and get_tile_insulation(ni) > 0.3:
+				shield_count += 1
 	var thermal_cfg: Dictionary = config_loader.config.get("thermal", {}) if config_loader else {}
 	var win_mult := float(thermal_cfg.get("window_leak_mult", 2.25))
 	var air_mult := float(thermal_cfg.get("airlock_leak_mult", 2.65))
@@ -382,11 +403,16 @@ func get_boundary_exposure(x: int, y: int) -> Dictionary:
 		leak_mult = 1.45 # Corner tile loses heat on two sides
 	elif touches_wall:
 		leak_mult = 1.15
+	if self_ins > 0.0:
+		leak_mult *= maxf(0.28, 1.0 - self_ins * 0.78)
+	elif shield_count > 0:
+		leak_mult *= (0.50 if shield_count >= 2 else 0.65)
 	return {
 		"touches_wall": touches_wall,
 		"touches_window": touches_window,
 		"touches_airlock": touches_airlock,
 		"wall_count": wall_count,
+		"shielded": (self_ins > 0.3 or shield_count > 0),
 		"leak_mult": leak_mult,
 	}
 
@@ -410,6 +436,7 @@ func get_cell_summary(x: int, y: int) -> Dictionary:
 		"boundary_leak_mult": float(exp["leak_mult"]),
 		"touches_window": bool(exp["touches_window"]),
 		"touches_airlock": bool(exp["touches_airlock"]),
+		"shielded": bool(exp["shielded"]),
 		"module_id": mid,
 		"module_name": String(mod.get("name", "空位")),
 		"module_desc": String(mod.get("desc", "")),
@@ -421,12 +448,15 @@ func get_cell_summary(x: int, y: int) -> Dictionary:
 		"maint_cost": int(mod.get("maint_cost", 0)),
 		"fault_label": String(mod.get("fault_label", "")),
 		"fault_desc": String(mod.get("fault_desc", "")),
+		"insulation_factor": get_tile_insulation(i),
 		"temperature": temperature[i],
 		"light": light_level[i],
 		"humidity": humidity[i],
 		"co2": co2_level[i],
 		"crop_id": cid,
 		"crop_name": String(crop.get("name", "")),
+		"crop_category": String(crop.get("category_label", "")),
+		"crop_effect_tag": String(crop.get("effect_tag", "")),
 		"crop_progress": crop_progress[i],
 		"crop_mature": (not cid.is_empty()) and crop_progress[i] >= 1.0,
 		"crop_frozen": (not cid.is_empty()) and temperature[i] < float(crop.get("min_temp", 4.0)),

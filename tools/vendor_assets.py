@@ -61,6 +61,11 @@ FILE_MAP: list[tuple[str, str, str]] = [
     ("assets/sprites/env/crop_gold_2.png", "kenney-sci-fi-rts", "PNG/Retina/Environment/scifiEnvironment_13.png"),
     ("assets/sprites/env/crop_spire_1.png", "kenney-sci-fi-rts", "PNG/Retina/Environment/scifiEnvironment_16.png"),
     ("assets/sprites/env/crop_spire_2.png", "kenney-sci-fi-rts", "PNG/Retina/Environment/scifiEnvironment_17.png"),
+    ("assets/sprites/env/crop_root_1.png", "kenney-sci-fi-rts", "PNG/Retina/Environment/scifiEnvironment_02.png"),
+    ("assets/sprites/env/crop_root_2.png", "kenney-sci-fi-rts", "PNG/Retina/Environment/scifiEnvironment_04.png"),
+    ("assets/sprites/env/crop_bulb_1.png", "kenney-sci-fi-rts", "PNG/Retina/Environment/scifiEnvironment_03.png"),
+    ("assets/sprites/env/crop_medic_1.png", "kenney-sci-fi-rts", "PNG/Retina/Environment/scifiEnvironment_06.png"),
+    ("assets/sprites/env/crop_medic_2.png", "kenney-sci-fi-rts", "PNG/Retina/Environment/scifiEnvironment_07.png"),
     # Station fixed hubs & buildable modules
     ("assets/sprites/modules/reactor.png", "kenney-sci-fi-rts", "PNG/Retina/Structure/scifiStructure_08.png"),
     ("assets/sprites/modules/comm_tower.png", "kenney-sci-fi-rts", "PNG/Retina/Structure/scifiStructure_16.png"),
@@ -72,6 +77,10 @@ FILE_MAP: list[tuple[str, str, str]] = [
     ("assets/sprites/modules/dehumidifier.png", "kenney-sci-fi-rts", "PNG/Retina/Structure/scifiStructure_01.png"),
     ("assets/sprites/modules/battery.png", "kenney-sci-fi-rts", "PNG/Retina/Structure/scifiStructure_11.png"),
     ("assets/sprites/modules/rest_pod.png", "kenney-sci-fi-rts", "PNG/Retina/Structure/scifiStructure_10.png"),
+    ("assets/sprites/modules/water_recycler.png", "kenney-sci-fi-rts", "PNG/Retina/Structure/scifiStructure_05.png"),
+    ("assets/sprites/modules/co2_generator.png", "kenney-sci-fi-rts", "PNG/Retina/Structure/scifiStructure_12.png"),
+    ("assets/sprites/modules/heat_pump.png", "kenney-sci-fi-rts", "PNG/Retina/Structure/scifiStructure_02.png"),
+    ("assets/sprites/modules/thermal_wall.png", "kenney-sci-fi-rts", "PNG/Retina/Structure/scifiStructure_07.png"),
     # Crew sprites
     ("assets/sprites/crew/crew_blue.png", "kenney-sci-fi-rts", "PNG/Retina/Unit/scifiUnit_01.png"),
     ("assets/sprites/crew/crew_orange.png", "kenney-sci-fi-rts", "PNG/Retina/Unit/scifiUnit_13.png"),
@@ -99,6 +108,7 @@ FILE_MAP: list[tuple[str, str, str]] = [
     ("assets/icons/ico_check.png", "kenney-game-icons", "PNG/White/1x/checkmark.png"),
     ("assets/icons/ico_door.png", "kenney-game-icons", "PNG/White/1x/door.png"),
     ("assets/icons/ico_alert.png", "kenney-game-icons", "PNG/White/1x/exclamation.png"),
+    ("assets/icons/ico_grid.png", "kenney-game-icons", "PNG/White/1x/menuGrid.png"),
     # Audio SFX
     ("assets/audio/sfx_click.ogg", "kenney-interface-sounds", "Audio/click_002.ogg"),
     ("assets/audio/sfx_select.ogg", "kenney-interface-sounds", "Audio/select_002.ogg"),

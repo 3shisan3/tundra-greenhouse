@@ -2,7 +2,7 @@
 
 本项目（冰原暖房 / `tundra-greenhouse`）原创代码采用 MIT 许可；以下所有第三方美术、图标、音效与字体均来自共享素材库 `E:\Dev\Assets\` 且满足合规白名单（CC0 / OFL）。
 
-共登记第三方文件 **69** 个（CC0 素材 68 个 + OFL 字体子集 1 个）。
+共登记第三方文件 **79** 个（CC0 素材 78 个 + OFL 字体子集 1 个）。
 
 | 项目内路径 | 素材包与原文件 | 官方来源 URL | 作者 | 许可 |
 |---|---|---|---|---|
@@ -27,6 +27,11 @@
 | `assets/sprites/env/crop_gold_2.png` | Kenney Sci-Fi RTS (`PNG/Retina/Environment/scifiEnvironment_13.png`) | https://kenney.nl/assets/sci-fi-rts | Kenney | CC0 1.0 |
 | `assets/sprites/env/crop_spire_1.png` | Kenney Sci-Fi RTS (`PNG/Retina/Environment/scifiEnvironment_16.png`) | https://kenney.nl/assets/sci-fi-rts | Kenney | CC0 1.0 |
 | `assets/sprites/env/crop_spire_2.png` | Kenney Sci-Fi RTS (`PNG/Retina/Environment/scifiEnvironment_17.png`) | https://kenney.nl/assets/sci-fi-rts | Kenney | CC0 1.0 |
+| `assets/sprites/env/crop_root_1.png` | Kenney Sci-Fi RTS (`PNG/Retina/Environment/scifiEnvironment_02.png`) | https://kenney.nl/assets/sci-fi-rts | Kenney | CC0 1.0 |
+| `assets/sprites/env/crop_root_2.png` | Kenney Sci-Fi RTS (`PNG/Retina/Environment/scifiEnvironment_04.png`) | https://kenney.nl/assets/sci-fi-rts | Kenney | CC0 1.0 |
+| `assets/sprites/env/crop_bulb_1.png` | Kenney Sci-Fi RTS (`PNG/Retina/Environment/scifiEnvironment_03.png`) | https://kenney.nl/assets/sci-fi-rts | Kenney | CC0 1.0 |
+| `assets/sprites/env/crop_medic_1.png` | Kenney Sci-Fi RTS (`PNG/Retina/Environment/scifiEnvironment_06.png`) | https://kenney.nl/assets/sci-fi-rts | Kenney | CC0 1.0 |
+| `assets/sprites/env/crop_medic_2.png` | Kenney Sci-Fi RTS (`PNG/Retina/Environment/scifiEnvironment_07.png`) | https://kenney.nl/assets/sci-fi-rts | Kenney | CC0 1.0 |
 | `assets/sprites/modules/reactor.png` | Kenney Sci-Fi RTS (`PNG/Retina/Structure/scifiStructure_08.png`) | https://kenney.nl/assets/sci-fi-rts | Kenney | CC0 1.0 |
 | `assets/sprites/modules/comm_tower.png` | Kenney Sci-Fi RTS (`PNG/Retina/Structure/scifiStructure_16.png`) | https://kenney.nl/assets/sci-fi-rts | Kenney | CC0 1.0 |
 | `assets/sprites/modules/kitchen_hub.png` | Kenney Sci-Fi RTS (`PNG/Retina/Structure/scifiStructure_06.png`) | https://kenney.nl/assets/sci-fi-rts | Kenney | CC0 1.0 |
@@ -37,6 +42,10 @@
 | `assets/sprites/modules/dehumidifier.png` | Kenney Sci-Fi RTS (`PNG/Retina/Structure/scifiStructure_01.png`) | https://kenney.nl/assets/sci-fi-rts | Kenney | CC0 1.0 |
 | `assets/sprites/modules/battery.png` | Kenney Sci-Fi RTS (`PNG/Retina/Structure/scifiStructure_11.png`) | https://kenney.nl/assets/sci-fi-rts | Kenney | CC0 1.0 |
 | `assets/sprites/modules/rest_pod.png` | Kenney Sci-Fi RTS (`PNG/Retina/Structure/scifiStructure_10.png`) | https://kenney.nl/assets/sci-fi-rts | Kenney | CC0 1.0 |
+| `assets/sprites/modules/water_recycler.png` | Kenney Sci-Fi RTS (`PNG/Retina/Structure/scifiStructure_05.png`) | https://kenney.nl/assets/sci-fi-rts | Kenney | CC0 1.0 |
+| `assets/sprites/modules/co2_generator.png` | Kenney Sci-Fi RTS (`PNG/Retina/Structure/scifiStructure_12.png`) | https://kenney.nl/assets/sci-fi-rts | Kenney | CC0 1.0 |
+| `assets/sprites/modules/heat_pump.png` | Kenney Sci-Fi RTS (`PNG/Retina/Structure/scifiStructure_02.png`) | https://kenney.nl/assets/sci-fi-rts | Kenney | CC0 1.0 |
+| `assets/sprites/modules/thermal_wall.png` | Kenney Sci-Fi RTS (`PNG/Retina/Structure/scifiStructure_07.png`) | https://kenney.nl/assets/sci-fi-rts | Kenney | CC0 1.0 |
 | `assets/sprites/crew/crew_blue.png` | Kenney Sci-Fi RTS (`PNG/Retina/Unit/scifiUnit_01.png`) | https://kenney.nl/assets/sci-fi-rts | Kenney | CC0 1.0 |
 | `assets/sprites/crew/crew_orange.png` | Kenney Sci-Fi RTS (`PNG/Retina/Unit/scifiUnit_13.png`) | https://kenney.nl/assets/sci-fi-rts | Kenney | CC0 1.0 |
 | `assets/sprites/crew/crew_green.png` | Kenney Sci-Fi RTS (`PNG/Retina/Unit/scifiUnit_25.png`) | https://kenney.nl/assets/sci-fi-rts | Kenney | CC0 1.0 |
@@ -62,6 +71,7 @@
 | `assets/icons/ico_check.png` | Kenney Game Icons (`PNG/White/1x/checkmark.png`) | https://kenney.nl/assets/game-icons | Kenney | CC0 1.0 |
 | `assets/icons/ico_door.png` | Kenney Game Icons (`PNG/White/1x/door.png`) | https://kenney.nl/assets/game-icons | Kenney | CC0 1.0 |
 | `assets/icons/ico_alert.png` | Kenney Game Icons (`PNG/White/1x/exclamation.png`) | https://kenney.nl/assets/game-icons | Kenney | CC0 1.0 |
+| `assets/icons/ico_grid.png` | Kenney Game Icons (`PNG/White/1x/menuGrid.png`) | https://kenney.nl/assets/game-icons | Kenney | CC0 1.0 |
 | `assets/audio/sfx_click.ogg` | Kenney Interface Sounds (`Audio/click_002.ogg`) | https://kenney.nl/assets/interface-sounds | Kenney | CC0 1.0 |
 | `assets/audio/sfx_select.ogg` | Kenney Interface Sounds (`Audio/select_002.ogg`) | https://kenney.nl/assets/interface-sounds | Kenney | CC0 1.0 |
 | `assets/audio/sfx_toggle.ogg` | Kenney Interface Sounds (`Audio/toggle_001.ogg`) | https://kenney.nl/assets/interface-sounds | Kenney | CC0 1.0 |
