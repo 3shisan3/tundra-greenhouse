@@ -66,6 +66,16 @@ var _crew_collapsed_summary: Label
 var _crew_list_box: VBoxContainer
 var _crew_cards: Array[Dictionary] = []
 
+var _btn_scenario: Button
+var _scenario_panel: PanelContainer
+var _scenario_buttons: Array[Button] = []
+var _decision_panel: PanelContainer
+var _decision_title: Label
+var _decision_desc: Label
+var _decision_options_box: VBoxContainer
+var _decision_hint: Label
+var _decision_modal_id: String = ""
+
 var _schedule_panel: PanelContainer
 var _schedule_slot_lbl: Label
 var _schedule_col_headers: Array[Label] = []
@@ -102,6 +112,10 @@ func _ready() -> void:
 
 	sim = GreenhouseSimulation.new()
 	sim.setup(config_loader)
+	if OS.has_feature("web"):
+		var qv: Variant = JavaScriptBridge.eval("(new URLSearchParams(window.location.search)).get('scenario') || ''", true)
+		if typeof(qv) == TYPE_STRING and not String(qv).is_empty() and config_loader.scenarios.has(String(qv)):
+			sim.set_scenario(String(qv))
 	sim.state_changed.connect(_on_sim_state_changed)
 	sim.harvest_happened.connect(_on_harvest_sfx)
 	sim.day_changed.connect(_on_day_sfx)
@@ -114,6 +128,8 @@ func _ready() -> void:
 	sim.food_spoiled.connect(_on_food_spoiled_sfx)
 	sim.toast_message.connect(_show_toast)
 	sim.outcome_changed.connect(_on_outcome_changed)
+	sim.decision_offered.connect(_on_decision_offered_sfx)
+	sim.scenario_changed.connect(_on_scenario_changed)
 
 	sfx = SfxPlayer.new()
 	add_child(sfx)
@@ -215,6 +231,33 @@ func _unhandled_input(event: InputEvent) -> void:
 
 	if event is InputEventKey and event.pressed and not event.echo:
 		var ke := event as InputEventKey
+		if sim.has_pending_decision():
+			var pick_idx := -1
+			if ke.keycode == KEY_1 or ke.keycode == KEY_KP_1:
+				pick_idx = 0
+			elif ke.keycode == KEY_2 or ke.keycode == KEY_KP_2:
+				pick_idx = 1
+			elif ke.keycode == KEY_3 or ke.keycode == KEY_KP_3:
+				pick_idx = 2
+			if pick_idx >= 0:
+				_choose_decision(pick_idx)
+				get_viewport().set_input_as_handled()
+				return
+		if _scenario_panel != null and _scenario_panel.visible:
+			var sc_pick := -1
+			if ke.keycode == KEY_1 or ke.keycode == KEY_KP_1:
+				sc_pick = 0
+			elif ke.keycode == KEY_2 or ke.keycode == KEY_KP_2:
+				sc_pick = 1
+			elif ke.keycode == KEY_3 or ke.keycode == KEY_KP_3:
+				sc_pick = 2
+			if sc_pick >= 0:
+				_select_scenario_by_index(sc_pick)
+				get_viewport().set_input_as_handled()
+				return
+			if ke.keycode != KEY_N and ke.keycode != KEY_ESCAPE:
+				get_viewport().set_input_as_handled()
+				return
 		match ke.keycode:
 			KEY_SPACE:
 				sim.toggle_pause()
@@ -223,12 +266,17 @@ func _unhandled_input(event: InputEvent) -> void:
 				_publish_web_state()
 				get_viewport().set_input_as_handled()
 			KEY_ESCAPE:
-				if _schedule_panel != null and _schedule_panel.visible:
+				if _scenario_panel != null and _scenario_panel.visible:
+					toggle_scenario_panel()
+				elif _schedule_panel != null and _schedule_panel.visible:
 					toggle_schedule_panel()
 				else:
 					_select_tool("inspect")
 					sfx.play("select")
 					_publish_web_state()
+			KEY_N:
+				toggle_scenario_panel()
+				get_viewport().set_input_as_handled()
 			KEY_0:
 				_select_tool("inspect")
 				sfx.play("select")
@@ -529,6 +577,82 @@ func _on_food_spoiled_sfx(_crop_name: String, _amount: int) -> void:
 	sfx.play("error")
 
 
+func _on_decision_offered_sfx(_event_id: String, _title: String, _desc: String, _options: Array) -> void:
+	sfx.play("alert")
+
+
+func _on_scenario_changed(_scenario_id: String, _scenario_name: String) -> void:
+	_refresh_scenario_panel()
+	_refresh_hud()
+
+
+func toggle_scenario_panel() -> bool:
+	if _scenario_panel == null:
+		return false
+	_scenario_panel.visible = not _scenario_panel.visible
+	sfx.play("toggle")
+	_refresh_hud()
+	_publish_web_state()
+	return _scenario_panel.visible
+
+
+func _select_scenario_by_index(idx: int) -> void:
+	if idx < 0 or idx >= config_loader.scenario_order.size():
+		return
+	select_scenario(config_loader.scenario_order[idx])
+
+
+func select_scenario(scenario_id: String) -> bool:
+	if not config_loader.scenarios.has(scenario_id):
+		sfx.play("error")
+		return false
+	var ok := sim.set_scenario(scenario_id)
+	if not ok:
+		sfx.play("error")
+		return false
+	view.selected_cell = Vector2i(-1, -1)
+	view.hover_cell = Vector2i(-1, -1)
+	_select_tool("inspect")
+	_center_camera()
+	_clamp_camera()
+	if _scenario_panel != null:
+		_scenario_panel.visible = false
+	if _schedule_panel != null:
+		_schedule_panel.visible = false
+	_decision_modal_id = ""
+	sfx.play("click")
+	_refresh_scenario_panel()
+	_refresh_hud()
+	_publish_web_state()
+	return true
+
+
+func _choose_decision(option_index: int) -> void:
+	var res := sim.choose_decision_option(option_index)
+	sfx.play("click" if bool(res.get("ok", false)) else "error")
+	_refresh_hud()
+	_publish_web_state()
+
+
+func _refresh_scenario_panel() -> void:
+	if _scenario_panel == null:
+		return
+	for i in range(_scenario_buttons.size()):
+		if i >= config_loader.scenario_order.size():
+			continue
+		var sid := config_loader.scenario_order[i]
+		var sc := config_loader.get_scenario(sid)
+		var active := (sid == sim.current_scenario_id)
+		var mark := "▶ " if active else "  "
+		var sc_name := String(sc.get("name", sid))
+		var btn := _scenario_buttons[i]
+		btn.text = "%s[%d] %s · %d天 · %s\n%s" % [
+			mark, i + 1, sc_name, int(sc.get("days", 30)), String(sc.get("difficulty", "标准")),
+			String(sc.get("desc", ""))
+		]
+		btn.disabled = false
+
+
 func _on_outcome_changed(outcome: String, reason: String) -> void:
 	if _outcome_overlay == null:
 		return
@@ -803,7 +927,7 @@ func _build_hud() -> void:
 	_status_strip.anchor_left = 0.0
 	_status_strip.anchor_top = 0.0
 	_status_strip.offset_left = 10
-	_status_strip.offset_right = 800
+	_status_strip.offset_right = 850
 	_status_strip.offset_top = 64
 	_status_strip.offset_bottom = 100
 	_status_strip.add_theme_stylebox_override("panel", _make_panel_style(Color(0.06, 0.11, 0.18, 0.90), Color(0.30, 0.56, 0.76, 0.76), 7, 8, 4))
@@ -843,6 +967,11 @@ func _build_hud() -> void:
 	_btn_quick_cook.custom_minimum_size = Vector2(68, 26)
 	_btn_quick_cook.tooltip_text = "灶台消耗 2 份生鲜烹制 1 份热餐（快捷键 K）"
 	strip_hbox.add_child(_btn_quick_cook)
+
+	_btn_scenario = _make_action_btn("场景[N]", "res://assets/icons/ico_grid.png", false, func(): toggle_scenario_panel(), 104)
+	_btn_scenario.custom_minimum_size = Vector2(104, 26)
+	_btn_scenario.tooltip_text = "打开极地场景菜单，切换标准站/寒潮前哨/深冬科研站（快捷键 N）"
+	strip_hbox.add_child(_btn_scenario)
 
 	# Collapsible Crew Panel
 	var crew_panel := PanelContainer.new()
@@ -895,6 +1024,10 @@ func _build_hud() -> void:
 
 	# --- 2B. CREW SHIFT SCHEDULE PANEL (M1-4, toggled with J) ---
 	_build_schedule_panel()
+
+	# --- 2C. SCENARIO MENU (M2-4, toggled with N) & DECISION EVENT MODAL (M2-3) ---
+	_build_scenario_panel()
+	_build_decision_panel()
 
 	# --- 3. OVERLAY LEGEND BAR (BOTTOM-LEFT) ---
 	_legend_panel = PanelContainer.new()
@@ -1381,6 +1514,147 @@ func _refresh_schedule_panel() -> void:
 			btn.add_theme_font_size_override("font_size", 12)
 
 
+func _build_scenario_panel() -> void:
+	_scenario_panel = PanelContainer.new()
+	_scenario_panel.anchor_left = 0.5
+	_scenario_panel.anchor_right = 0.5
+	_scenario_panel.anchor_top = 0.5
+	_scenario_panel.anchor_bottom = 0.5
+	_scenario_panel.offset_left = -410
+	_scenario_panel.offset_right = 410
+	_scenario_panel.offset_top = -225
+	_scenario_panel.offset_bottom = 225
+	_scenario_panel.z_index = 60
+	_scenario_panel.add_theme_stylebox_override("panel", _make_panel_style(Color(0.06, 0.12, 0.20, 0.97), Color(0.42, 0.82, 0.98, 0.92), 10, 16, 12))
+	_scenario_panel.visible = false
+	_ui_root.add_child(_scenario_panel)
+
+	var vbox := VBoxContainer.new()
+	vbox.add_theme_constant_override("separation", 8)
+	_scenario_panel.add_child(vbox)
+
+	var title := Label.new()
+	title.text = "选择极地场景 [N]"
+	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	title.add_theme_font_size_override("font_size", 18)
+	title.add_theme_color_override("font_color", Color(1.0, 0.90, 0.48))
+	vbox.add_child(title)
+
+	var sub := Label.new()
+	sub.text = "切换场景将重置当前对局进度；可按 1/2/3 快速选择，Esc 关闭。"
+	sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	sub.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	sub.add_theme_font_size_override("font_size", 12)
+	sub.add_theme_color_override("font_color", Color(0.80, 0.90, 0.98))
+	vbox.add_child(sub)
+
+	_scenario_buttons.clear()
+	for i in range(config_loader.scenario_order.size()):
+		var sid := config_loader.scenario_order[i]
+		var btn := Button.new()
+		btn.custom_minimum_size = Vector2(760, 82)
+		btn.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		btn.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		_style_button(btn, Color(0.45, 0.90, 0.62, 0.95), 12, 10)
+		btn.add_theme_font_size_override("font_size", 12)
+		var selected_id := sid
+		btn.pressed.connect(func(): select_scenario(selected_id))
+		vbox.add_child(btn)
+		_scenario_buttons.append(btn)
+
+	var close_row := HBoxContainer.new()
+	close_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	vbox.add_child(close_row)
+	var close_btn := _make_action_btn("关闭 [Esc]", "", false, func(): toggle_scenario_panel(), 120)
+	close_row.add_child(close_btn)
+
+
+func _build_decision_panel() -> void:
+	_decision_panel = PanelContainer.new()
+	_decision_panel.anchor_left = 0.5
+	_decision_panel.anchor_right = 0.5
+	_decision_panel.anchor_top = 0.5
+	_decision_panel.anchor_bottom = 0.5
+	_decision_panel.offset_left = -340
+	_decision_panel.offset_right = 340
+	_decision_panel.offset_top = -190
+	_decision_panel.offset_bottom = 190
+	_decision_panel.z_index = 70
+	_decision_panel.add_theme_stylebox_override("panel", _make_panel_style(Color(0.08, 0.11, 0.20, 0.97), Color(1.0, 0.84, 0.36, 0.95), 10, 16, 12))
+	_decision_panel.visible = false
+	_ui_root.add_child(_decision_panel)
+
+	var vbox := VBoxContainer.new()
+	vbox.add_theme_constant_override("separation", 8)
+	_decision_panel.add_child(vbox)
+
+	_decision_title = Label.new()
+	_decision_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_decision_title.add_theme_font_size_override("font_size", 18)
+	_decision_title.add_theme_color_override("font_color", Color(1.0, 0.88, 0.42))
+	vbox.add_child(_decision_title)
+
+	_decision_desc = Label.new()
+	_decision_desc.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_decision_desc.add_theme_font_size_override("font_size", 12)
+	_decision_desc.add_theme_color_override("font_color", Color(0.90, 0.95, 1.0))
+	vbox.add_child(_decision_desc)
+
+	_decision_options_box = VBoxContainer.new()
+	_decision_options_box.add_theme_constant_override("separation", 6)
+	vbox.add_child(_decision_options_box)
+
+	_decision_hint = Label.new()
+	_decision_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_decision_hint.text = "按 1/2 或点击按钮抉择 · 决策期间时间继续流动"
+	_decision_hint.add_theme_font_size_override("font_size", 11)
+	_decision_hint.add_theme_color_override("font_color", Color(0.76, 0.86, 0.96))
+	vbox.add_child(_decision_hint)
+
+
+func _refresh_decision_panel() -> void:
+	if _decision_panel == null:
+		return
+	if not sim.has_pending_decision():
+		_decision_panel.visible = false
+		_decision_modal_id = ""
+		return
+	_decision_panel.visible = true
+	var summary := sim.get_pending_decision_summary()
+	var did := String(summary.get("id", ""))
+	if _decision_modal_id != did:
+		_decision_modal_id = did
+		_decision_title.text = "事件抉择 · %s" % String(summary.get("name", did))
+		_decision_desc.text = String(summary.get("desc", ""))
+		for ch in _decision_options_box.get_children():
+			_decision_options_box.remove_child(ch)
+			ch.queue_free()
+		var opts: Array = summary.get("options", [])
+		for i in range(opts.size()):
+			var opt: Dictionary = opts[i]
+			var btn := Button.new()
+			btn.custom_minimum_size = Vector2(620, 66)
+			btn.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			btn.alignment = HORIZONTAL_ALIGNMENT_LEFT
+			_style_button(btn, Color(0.98, 0.84, 0.36, 0.95), 10, 8)
+			btn.add_theme_font_size_override("font_size", 12)
+			var cost_parts: Array[String] = []
+			if int(opt.get("cost_materials", 0)) > 0:
+				cost_parts.append("-%d建材" % int(opt.get("cost_materials", 0)))
+			if int(opt.get("cost_food", 0)) > 0:
+				cost_parts.append("-%d生鲜" % int(opt.get("cost_food", 0)))
+			var cost_txt := ("  [" + " ".join(cost_parts) + "]") if not cost_parts.is_empty() else ""
+			btn.text = "[%d] %s%s\n%s" % [i + 1, String(opt.get("label", "")), cost_txt, String(opt.get("desc", ""))]
+			var pick_i := i
+			btn.pressed.connect(func(): _choose_decision(pick_i))
+			_decision_options_box.add_child(btn)
+	var opts2: Array = summary.get("options", [])
+	for i in range(mini(opts2.size(), _decision_options_box.get_child_count())):
+		var b := _decision_options_box.get_child(i)
+		if b is Button:
+			(b as Button).disabled = not bool((opts2[i] as Dictionary).get("available", true))
+
+
 func _build_crew_card(crew_idx: int, cdef: Dictionary) -> Dictionary:
 	var btn := Button.new()
 	btn.focus_mode = Control.FOCUS_NONE
@@ -1851,6 +2125,9 @@ func _refresh_hud() -> void:
 	var slot_name := String(slot.get("name", "清晨"))
 	var outdoor := sim.get_outdoor_temp()
 	_top_day_label.text = "第%d/%d天·%s %d℃" % [sim.day, sim.target_days, slot_name, int(round(outdoor))]
+	var sc_info := sim.get_scenario_info()
+	if _btn_scenario != null:
+		_btn_scenario.text = "场景:%s[N]" % String(sc_info.get("name", "标准站"))
 	_slot_progress_bar.value = sim.get_slot_progress() * 100.0
 
 	var net_str := "+%.0f" % sim.net_power if sim.net_power >= 0.0 else "%.0f" % sim.net_power
@@ -1917,7 +2194,13 @@ func _refresh_hud() -> void:
 		else:
 			var next_t := int(ceil(float(ev.get("timer", 0.0))))
 			var night_tag := " · 寒夜热损加剧" if sim.night_cold_severity >= 0.45 else ""
-			_event_label.text = "极地平稳 · 预警 %ds%s" % [next_t, night_tag]
+			var mod_tag := ""
+			var mods_sum := sim.get_active_modifier_summaries()
+			if mods_sum.size() > 0:
+				mod_tag = " · 效果:%s(%.1f天)" % [String(mods_sum[0].get("label", "")), float(mods_sum[0].get("remaining_days", 0.0))]
+				if mods_sum.size() > 1:
+					mod_tag += "+%d" % (mods_sum.size() - 1)
+			_event_label.text = "极地平稳 · 预警 %ds%s%s" % [next_t, night_tag, mod_tag]
 			_event_label.add_theme_color_override("font_color", Color(0.78, 0.90, 0.98))
 			_event_icon.modulate = Color(0.52, 0.86, 1.0)
 			_status_strip.add_theme_stylebox_override("panel", _make_panel_style(Color(0.06, 0.11, 0.18, 0.90), Color(0.30, 0.56, 0.76, 0.76), 7, 8, 4))
@@ -1942,6 +2225,8 @@ func _refresh_hud() -> void:
 	_btn_co2.button_pressed = (view.overlay_mode == GreenhouseView.OVERLAY_CO2)
 	_refresh_legend()
 	_refresh_schedule_panel()
+	_refresh_decision_panel()
+	_refresh_scenario_panel()
 
 	var is_paused := sim.speed_scale <= 0.01
 	_btn_pause.button_pressed = is_paused
@@ -2120,7 +2405,7 @@ func _refresh_hud() -> void:
 			_inspector_kitchen_row.visible = false
 	else:
 		_inspector_title.text = "冰原温室站概览"
-		_inspector_body.text = "F 检修 · E 启停 · V 换种 · J 排班 · G 应急 · K 烹餐 · T 冷储 · B 渡峰\n1-6 建造 · X 拆除 · H/L/U/O 四层视图 · Space 暂停"
+		_inspector_body.text = "F 检修 · E 启停 · V 换种 · J 排班 · G 应急 · K 烹餐 · T 冷储 · B 渡峰 · N 场景\n1-6 建造 · X 拆除 · H/L/U/O 四层视图 · Space 暂停"
 		_inspector_status_label.visible = false
 		_inspector_actions_row.visible = false
 		_inspector_crop_btn.visible = false
@@ -2242,6 +2527,27 @@ func get_hud_state() -> Dictionary:
 		"hover_reason": String(hchk.get("reason", "")),
 		"hover_card_visible": _hover_card.visible if _hover_card else false,
 		"outcome": sim.game_outcome if sim else "playing",
+		"target_days": sim.target_days if sim else 30,
+		"event_total": config_loader.event_order.size() if config_loader else 0,
+		"hazard_event_count": config_loader.hazard_order.size() if config_loader else 0,
+		"decision_event_count": config_loader.decision_order.size() if config_loader else 0,
+		"scenario_id": sim.current_scenario_id if sim else "",
+		"scenario_name": String(sim.get_scenario_info().get("name", "")) if sim else "",
+		"scenario_days": int(sim.get_scenario_info().get("days", 0)) if sim else 0,
+		"scenario_difficulty": String(sim.get_scenario_info().get("difficulty", "")) if sim else "",
+		"scenario_count": config_loader.scenario_order.size() if config_loader else 0,
+		"scenario_ids": config_loader.scenario_order.duplicate() if config_loader else [],
+		"scenario_panel_open": _scenario_panel.visible if _scenario_panel else false,
+		"grid_width": sim.grid.width if sim else 0,
+		"grid_height": sim.grid.height if sim else 0,
+		"decision_pending": sim.has_pending_decision() if sim else false,
+		"decision_id": sim.pending_decision_id if sim else "",
+		"decision_name": String(sim.get_pending_decision_summary().get("name", "")) if sim else "",
+		"decision_choice_count": sim.decisions_resolved_count if sim else 0,
+		"decision_history_count": sim.decision_history.size() if sim else 0,
+		"active_modifiers": sim.get_active_modifier_summaries() if sim else [],
+		"modifier_count": sim.active_modifiers.size() if sim else 0,
+		"scenario_outdoor_delta": sim.scenario_outdoor_temp_delta if sim else 0.0,
 	}
 
 

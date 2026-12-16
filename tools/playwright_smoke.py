@@ -149,6 +149,8 @@ def main() -> int:
                 assert_check(st_init.get("overlay") == "none", f"Initial overlay == none (got {st_init.get('overlay')})", results)
                 assert_check(len(st_init.get("crew_schedules", [])) == 4, f"4 crew shift schedules exposed (got {len(st_init.get('crew_schedules', []))})", results)
                 assert_check(int(st_init.get("fresh_lots_count", 0)) >= 2, f"Fresh food lots initialized (got {st_init.get('fresh_lots_count')})", results)
+                assert_check(int(st_init.get("event_total", 0)) >= 20 and int(st_init.get("decision_event_count", 0)) >= 17, f"M2-3 event library >=20 with >=17 branch decision events (total={st_init.get('event_total')}, decisions={st_init.get('decision_event_count')})", results)
+                assert_check(st_init.get("scenario_id") == "standard_station" and int(st_init.get("scenario_count", 0)) == 3 and int(st_init.get("scenario_days", 0)) == 30 and int(st_init.get("grid_width", 0)) == 22 and int(st_init.get("grid_height", 0)) == 14, f"M2-4 default scenario standard_station 30d 22x14 (id={st_init.get('scenario_id')}, count={st_init.get('scenario_count')}, days={st_init.get('scenario_days')}, grid={st_init.get('grid_width')}x{st_init.get('grid_height')})", results)
 
                 # Capture clean main evidence screenshot
                 page.screenshot(path=str(shot_path))
@@ -440,6 +442,40 @@ def main() -> int:
                 page.wait_for_timeout(200)
                 assert_check(get_state(page).get("peak_heating_mode") == "auto", "KeyB cycles back to auto peak heating mode", results)
 
+                # 5D. M2-4 Scenario menu (N) keyboard switching across 3 polar scenarios
+                page.keyboard.press("KeyN")
+                page.wait_for_timeout(250)
+                st_sc_open = get_state(page)
+                assert_check(st_sc_open.get("scenario_panel_open") is True, "KeyN opens scenario menu", results)
+                page.keyboard.press("Digit2")
+                page.wait_for_timeout(350)
+                st_sc_out = get_state(page)
+                assert_check(
+                    st_sc_out.get("scenario_id") == "cold_front_outpost" and int(st_sc_out.get("scenario_days", 0)) == 45 and int(st_sc_out.get("grid_width", 0)) == 20 and int(st_sc_out.get("grid_height", 0)) == 12 and st_sc_out.get("scenario_panel_open") is False,
+                    f"Digit2 in scenario menu switches to 寒潮前哨 45d 20x12 (id={st_sc_out.get('scenario_id')}, days={st_sc_out.get('scenario_days')}, grid={st_sc_out.get('grid_width')}x{st_sc_out.get('grid_height')}, panel={st_sc_out.get('scenario_panel_open')})",
+                    results,
+                )
+                page.keyboard.press("KeyN")
+                page.wait_for_timeout(200)
+                page.keyboard.press("Digit3")
+                page.wait_for_timeout(350)
+                st_sc_lab = get_state(page)
+                assert_check(
+                    st_sc_lab.get("scenario_id") == "deep_winter_lab" and int(st_sc_lab.get("target_days", 0)) == 60 and int(st_sc_lab.get("grid_width", 0)) == 26 and int(st_sc_lab.get("grid_height", 0)) == 16 and float(st_sc_lab.get("scenario_outdoor_delta", 0.0)) < -6.0,
+                    f"Digit3 switches to 深冬科研站 60d 26x16 colder (id={st_sc_lab.get('scenario_id')}, days={st_sc_lab.get('scenario_days')}, grid={st_sc_lab.get('grid_width')}x{st_sc_lab.get('grid_height')}, outdoor_delta={st_sc_lab.get('scenario_outdoor_delta')})",
+                    results,
+                )
+                page.keyboard.press("KeyN")
+                page.wait_for_timeout(200)
+                page.keyboard.press("Digit1")
+                page.wait_for_timeout(350)
+                st_sc_back = get_state(page)
+                assert_check(
+                    st_sc_back.get("scenario_id") == "standard_station" and int(st_sc_back.get("scenario_days", 0)) == 30 and int(st_sc_back.get("grid_width", 0)) == 22 and int(st_sc_back.get("grid_height", 0)) == 14,
+                    f"Digit1 switches back to 标准站 30d 22x14 (id={st_sc_back.get('scenario_id')}, days={st_sc_back.get('scenario_days')})",
+                    results,
+                )
+
                 # 6. Continuous soak stability test (default 60s) + M1-5 live periodic event forecast & emergency response
                 if args.soak_sec > 0:
                     st_soak_start = get_state(page)
@@ -447,11 +483,22 @@ def main() -> int:
                     f0 = int(st_soak_start.get("frame", 0))
                     saw_event_alert = False
                     mitigated_live = False
+                    saw_decision = False
+                    resolved_decision = False
                     print(f"Running continuous {args.soak_sec:.0f}s stability soak...")
                     soak_t0 = time.perf_counter()
                     while time.perf_counter() - soak_t0 < args.soak_sec:
                         page.wait_for_timeout(2000)
                         st_mid = get_state(page)
+                        if st_mid.get("decision_pending"):
+                            saw_decision = True
+                            page.keyboard.press("Digit1")
+                            page.wait_for_timeout(300)
+                            st_dec = get_state(page)
+                            if st_dec.get("decision_pending") is False and int(st_dec.get("decision_choice_count", 0)) >= 1:
+                                resolved_decision = True
+                                if int(st_dec.get("modifier_count", 0)) >= 1:
+                                    resolved_decision = True
                         if st_mid.get("event_state") in ("forecast", "active"):
                             saw_event_alert = True
                             if not st_mid.get("event_mitigated"):
@@ -468,6 +515,11 @@ def main() -> int:
                     assert_check(
                         saw_event_alert and mitigated_live,
                         f"Periodic hazard forecast/alert triggered during soak and KeyG emergency response mitigated it (state={st_soak_end.get('event_state')}, mitigated={st_soak_end.get('events_mitigated')})",
+                        results,
+                    )
+                    assert_check(
+                        saw_decision and resolved_decision,
+                        f"M2-3 periodic decision event appeared during soak and Digit1 branch choice applied ongoing modifier (choice_count={st_soak_end.get('decision_choice_count')}, modifiers={st_soak_end.get('modifier_count')})",
                         results,
                     )
                     assert_check(

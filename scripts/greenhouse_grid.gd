@@ -36,11 +36,13 @@ var planter_tended_timer: PackedFloat32Array = PackedFloat32Array()
 var decor_rocks: PackedInt32Array = PackedInt32Array()
 
 var config_loader: ConfigLoader
+var active_config: Dictionary = {}
 
 
-func setup(loader: ConfigLoader) -> void:
+func setup(loader: ConfigLoader, cfg: Dictionary = {}) -> void:
 	config_loader = loader
-	var grid_cfg: Dictionary = loader.config.get("grid", {})
+	active_config = cfg if not cfg.is_empty() else loader.config
+	var grid_cfg: Dictionary = active_config.get("grid", {})
 	width = int(grid_cfg.get("width", 22))
 	height = int(grid_cfg.get("height", 14))
 	tile_size = int(grid_cfg.get("tile_size", 64))
@@ -70,9 +72,9 @@ func setup(loader: ConfigLoader) -> void:
 	planter_tended_timer.resize(total)
 	decor_rocks.resize(total)
 
-	var thermal_cfg: Dictionary = loader.config.get("thermal", {})
+	var thermal_cfg: Dictionary = active_config.get("thermal", {})
 	var base_indoor := float(thermal_cfg.get("base_indoor_temp", 12.0))
-	var slots: Array = loader.config.get("time", {}).get("slots", [])
+	var slots: Array = active_config.get("time", {}).get("slots", [])
 	var outdoor_init := -22.0
 	if slots.size() > 0 and slots[0] is Dictionary:
 		outdoor_init = float((slots[0] as Dictionary).get("outdoor_temp", -22.0))
@@ -115,7 +117,7 @@ func setup(loader: ConfigLoader) -> void:
 				humidity[i] = 25.0
 				co2_level[i] = 410.0
 
-	var rocks: Array = loader.config.get("decor_rocks", [])
+	var rocks: Array = active_config.get("decor_rocks", [])
 	for r in rocks:
 		if r is Array and r.size() >= 3:
 			var rx := int(r[0])
@@ -124,7 +126,7 @@ func setup(loader: ConfigLoader) -> void:
 			if in_bounds(rx, ry) and terrain[idx(rx, ry)] == TERRAIN_SNOW:
 				decor_rocks[idx(rx, ry)] = rv
 
-	var windows: Array = loader.config.get("wall_windows", [])
+	var windows: Array = active_config.get("wall_windows", [])
 	for wp in windows:
 		if wp is Array and wp.size() >= 2:
 			var wx := int(wp[0])
@@ -132,7 +134,7 @@ func setup(loader: ConfigLoader) -> void:
 			if in_bounds(wx, wy) and terrain[idx(wx, wy)] == TERRAIN_WALL:
 				wall_kind[idx(wx, wy)] = WALL_WINDOW
 
-	var airlocks: Array = loader.config.get("wall_airlocks", [])
+	var airlocks: Array = active_config.get("wall_airlocks", [])
 	for ap in airlocks:
 		if ap is Array and ap.size() >= 2:
 			var ax := int(ap[0])
@@ -140,7 +142,7 @@ func setup(loader: ConfigLoader) -> void:
 			if in_bounds(ax, ay) and terrain[idx(ax, ay)] == TERRAIN_WALL:
 				wall_kind[idx(ax, ay)] = WALL_AIRLOCK
 
-	var fixed_list: Array = loader.config.get("fixed_facilities", [])
+	var fixed_list: Array = active_config.get("fixed_facilities", [])
 	for f in fixed_list:
 		if f is Dictionary:
 			var fx := int(f.get("x", -1))
@@ -154,7 +156,7 @@ func setup(loader: ConfigLoader) -> void:
 				module_faulted[fi] = 0
 				module_enabled[fi] = 1
 
-	var starters: Array = loader.config.get("starter_modules", [])
+	var starters: Array = active_config.get("starter_modules", [])
 	for s in starters:
 		if s is Dictionary:
 			var sx := int(s.get("x", -1))
@@ -391,7 +393,7 @@ func get_boundary_exposure(x: int, y: int) -> Dictionary:
 					touches_airlock = true
 			elif terrain[ni] == TERRAIN_FLOOR and get_tile_insulation(ni) > 0.3:
 				shield_count += 1
-	var thermal_cfg: Dictionary = config_loader.config.get("thermal", {}) if config_loader else {}
+	var thermal_cfg: Dictionary = active_config.get("thermal", {}) if not active_config.is_empty() else (config_loader.config.get("thermal", {}) if config_loader else {})
 	var win_mult := float(thermal_cfg.get("window_leak_mult", 2.25))
 	var air_mult := float(thermal_cfg.get("airlock_leak_mult", 2.65))
 	var leak_mult := 1.0

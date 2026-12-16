@@ -5,7 +5,7 @@
 - **在线试玩**：https://3shisan3.github.io/tundra-greenhouse/
 - **仓库**：https://github.com/3shisan3/tundra-greenhouse
 - **技术栈**：Godot 4.7.2 + GDScript（2D / `gl_compatibility` / Web nothreads 导出）
-- **当前阶段**：M2（内容扩展；M0 骨架与核心循环、M1 生存系统已全部交付）
+- **当前阶段**：M2（内容扩展；M0 骨架与核心循环、M1 生存系统、M2-1..M2-4 已交付）
 
 ## 操作说明
 
@@ -19,6 +19,8 @@
 - **灾害预警与应急处置**：周期预告并触发极地寒潮风暴、电网过载波动与低温静电故障潮；预警/爆发期按 `G` 或点状态条按钮消耗建材提前备防/应急处置
 - **生鲜保质、冷储与热餐**：收获生鲜分批计保质期，按 `T` 开关储粮冷柜（+2W 降温 10℃ 显著延缓腐败）；按 `K` 或由炊事班将 2 份生鲜烹制为 1 份热餐（大幅提升饱食/体温/士气，食用热餐不重复扣生鲜）
 - **夜间渡峰供暖**：寒夜室外骤降且采光窗/气闸门边界散热加剧，按 `B` 切换加热器与储能协同渡峰模式（智能渡峰/强制增热/节能保温）
+- **事件抉择与持续效果**：每局会周期弹出环境/设备/队员抉择事件（共 20 个，含即时资源/队员效果与 1.2~2 天持续修正：生长、耗电、发电、磨损、热损、腐败、士气恢复、通讯/维修效率等）；按 `1`/`2` 或点击弹窗按钮选择分支，有效果飘字与剩余天数显示；URL 支持 `?scenario=<id>` 指定开局场景
+- **极地场景切换**：按 `N` 或点状态条「场景」按钮打开场景菜单（`1` 标准站 30 天 22×14 / `2` 寒潮前哨 45 天 20×12 更冷、事件更密 / `3` 深冬科研站 60 天 26×16 极寒长线），可在开局与对局中随时切换并重置进度
 - **视图、面板与速度**：`Space` 暂停/恢复（显示暂停遮罩）、底栏切换 `停`/`1x`/`2x`、`H` 温度热力层、`L` 光照层、`U` 湿度层、`O` CO2 浓度层、`Tab` 折叠/展开队员详情、`M` 静音、`R` 重置
 
 ## 本地构建与验收命令（PowerShell）
@@ -40,12 +42,12 @@ E:\Dev\Games\tundra-greenhouse\.venv\Scripts\python.exe tools\subset_font.py
 & "D:\Dev\Godot\godot.cmd" --headless --path "E:\Dev\Games\tundra-greenhouse" --export-release "Web"
 
 # 6. 本地 HTTP + Playwright 无头 Chromium 全交互冒烟与 60s 稳态验证
-python "E:\Dev\Games\tundra-greenhouse\tools\playwright_smoke.py" --docs "E:\Dev\Games\tundra-greenhouse\docs" --screenshot "E:\Dev\Games\ops\evidence\tundra-greenhouse-20261216.png" --soak-sec 60
+python "E:\Dev\Games\tundra-greenhouse\tools\playwright_smoke.py" --docs "E:\Dev\Games\tundra-greenhouse\docs" --screenshot "E:\Dev\Games\ops\evidence\tundra-greenhouse-20261217.png" --soak-sec 60
 ```
 
 ## 目录结构
 
-- `data/`：JSON 配置表（`config.json`、`modules.json`、`crops.json`、`crew.json`、`events.json`）
+- `data/`：JSON 配置表（`config.json`、`modules.json`、`crops.json`、`crew.json`、`events.json` 23 个灾害/抉择事件、`scenarios.json` 3 个极地场景）
 - `scripts/`：扁平数组网格、电热与作物模拟、批量渲染与 `MultiMeshInstance2D` 雪花粒子、HUD 与自检脚本
 - `assets/`：复用于共享库的 CC0 美术/图标/音效与 OFL 字体子集（逐文件许可见 [LICENSES.md](LICENSES.md)）
 - `docs/`：Web nothreads 导出产物（含空 `.gdignore` 防止回扫）

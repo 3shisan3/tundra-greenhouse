@@ -1,10 +1,13 @@
 {
   "cycle_cooldown_sec": 36.0,
   "first_forecast_sec": 34.0,
+  "decision_first_sec": 30.0,
+  "decision_interval_sec": 40.0,
   "events": [
     {
       "id": "polar_storm",
       "name": "极地寒潮风暴",
+      "kind": "hazard",
       "category": "weather",
       "forecast_sec": 18.0,
       "duration_sec": 24.0,
@@ -24,6 +27,7 @@
     {
       "id": "power_overload",
       "name": "电网过载波动",
+      "kind": "hazard",
       "category": "power",
       "forecast_sec": 18.0,
       "duration_sec": 22.0,
@@ -43,6 +47,7 @@
     {
       "id": "equipment_surge",
       "name": "低温静电故障潮",
+      "kind": "hazard",
       "category": "equipment",
       "forecast_sec": 18.0,
       "duration_sec": 20.0,
@@ -58,6 +63,478 @@
       "prepare_label": "提前除霜维护",
       "forecast_desc": "极地静电与霜冻正侵蚀站内管路，触发时将导致设备故障与高倍磨损",
       "active_desc": "设备故障潮爆发！站内模块加速老化并跳停，可一键应急抢修或派维修班处置"
+    },
+    {
+      "id": "env_aurora_warm_front",
+      "name": "极光暖流",
+      "kind": "decision",
+      "category": "environment",
+      "desc": "罕见的极光暖流掠过站外，气温短暂回升，雪坡开始融化，必须决定如何利用这股暖意。",
+      "options": [
+        {
+          "id": "vent_warmth",
+          "label": "全速通风调温",
+          "desc": "让暖流均匀灌入温室，作物长势提升，但夜间热量也更易流失。",
+          "effects": { "water": 6, "crew_warmth": 4 },
+          "ongoing": { "label": "暖流滋养", "duration_days": 2.0, "mods": { "outdoor_delta": 4.0, "growth_mult": 1.12, "leak_mult": 1.06 } }
+        },
+        {
+          "id": "collect_meltwater",
+          "label": "收集融雪补水",
+          "desc": "趁雪坡融水丰沛集中回收，补充水储备并维持温和回暖。",
+          "effects": { "water": 30 },
+          "ongoing": { "label": "融雪补给", "duration_days": 1.5, "mods": { "outdoor_delta": 2.0, "water_use_mult": 0.88 } }
+        }
+      ]
+    },
+    {
+      "id": "env_ice_quake",
+      "name": "冰壳震颤",
+      "kind": "decision",
+      "category": "environment",
+      "desc": "冻土冰壳发生细碎震颤，舱壁接缝出现细微裂隙，设备固定螺栓也开始松动。",
+      "options": [
+        {
+          "id": "reinforce_foundation",
+          "label": "加固地基骨架",
+          "desc": "消耗建材补强接缝与螺栓，显著降低后续磨损和热损。",
+          "cost_materials": 12,
+          "effects": {},
+          "ongoing": { "label": "地基加固", "duration_days": 2.0, "mods": { "wear_mult": 0.78, "leak_mult": 0.85 } }
+        },
+        {
+          "id": "salvage_brace",
+          "label": "拆件应急抢修",
+          "desc": "回收松动构件换取建材，但只能做最低限度加固，后续磨损偏快。",
+          "effects": { "materials": 8 },
+          "ongoing": { "label": "应急支撑", "duration_days": 1.5, "mods": { "wear_mult": 1.22, "leak_mult": 1.12 } }
+        }
+      ]
+    },
+    {
+      "id": "env_blizzard_veil",
+      "name": "暴雪蔽日",
+      "kind": "decision",
+      "category": "environment",
+      "desc": "厚重雪云遮蔽白昼天光，温室外一片昏暗，站内光照骤减。",
+      "options": [
+        {
+          "id": "lamp_array",
+          "label": "点燃暖灯阵列",
+          "desc": "提前透支部分蓄电点亮全站暖灯，保持作物长势但耗电上升。",
+          "effects": { "battery": -8 },
+          "ongoing": { "label": "暖灯补光", "duration_days": 1.5, "mods": { "growth_mult": 1.08, "power_use_mult": 1.15 } }
+        },
+        {
+          "id": "eco_rest",
+          "label": "节能蛰伏",
+          "desc": "降低设备负载并回收省下的备件，作物生长放缓但电网压力减轻。",
+          "effects": { "materials": 10 },
+          "ongoing": { "label": "节能蛰伏", "duration_days": 2.0, "mods": { "growth_mult": 0.88, "power_use_mult": 0.82 } }
+        }
+      ]
+    },
+    {
+      "id": "env_thaw_pool",
+      "name": "融冰水潭",
+      "kind": "decision",
+      "category": "environment",
+      "desc": "站外冰层下涌出一汪融水，既可引流进站补水，也可能渗入储粮区带来潮气。",
+      "options": [
+        {
+          "id": "channel_in",
+          "label": "引水入站",
+          "desc": "立即获得大量补水，但储粮区湿度上升，生鲜腐败加速。",
+          "effects": { "water": 35 },
+          "ongoing": { "label": "潮湿储粮", "duration_days": 2.0, "mods": { "spoil_mult": 1.35 } }
+        },
+        {
+          "id": "build_cofferdam",
+          "label": "围堰防渗",
+          "desc": "花少量建材筑堤导流，既补一部分水又保持储粮干燥、节水运行。",
+          "cost_materials": 8,
+          "effects": { "water": 12 },
+          "ongoing": { "label": "围堰节水", "duration_days": 2.0, "mods": { "water_use_mult": 0.82, "spoil_mult": 1.05 } }
+        }
+      ]
+    },
+    {
+      "id": "env_polar_night_clear",
+      "name": "极夜晴空",
+      "kind": "decision",
+      "category": "environment",
+      "desc": "极夜云层散开，星河低垂，难得的清晰夜空可用于观测或蓄热。",
+      "options": [
+        {
+          "id": "star_survey",
+          "label": "观测星图",
+          "desc": "组织队员校准天线方位，通讯效率提升并鼓舞士气。",
+          "effects": { "crew_morale": 6 },
+          "ongoing": { "label": "星图校准", "duration_days": 1.5, "mods": { "comm_rate_mult": 1.22 } }
+        },
+        {
+          "id": "precharge_heat",
+          "label": "抢先蓄热",
+          "desc": "趁静稳夜空为储能充能并提升供热效率。",
+          "effects": { "battery": 15 },
+          "ongoing": { "label": "夜间蓄热", "duration_days": 1.5, "mods": { "heat_output_mult": 1.08 } }
+        }
+      ]
+    },
+    {
+      "id": "env_salt_frost",
+      "name": "盐霜侵袭",
+      "kind": "decision",
+      "category": "environment",
+      "desc": "含盐雾凇附着在管线与金属外壳上，若不处理会加速设备锈蚀。",
+      "options": [
+        {
+          "id": "flush_pipes",
+          "label": "冲洗管路",
+          "desc": "消耗建材与部分水冲洗盐霜，接下来磨损大幅减缓。",
+          "cost_materials": 10,
+          "effects": { "water": -8 },
+          "ongoing": { "label": "管路洁净", "duration_days": 2.0, "mods": { "wear_mult": 0.80 } }
+        },
+        {
+          "id": "salvage_shell",
+          "label": "咬牙硬扛",
+          "desc": "拆下外层锈件回收建材，但设备磨损明显加快。",
+          "effects": { "materials": 14 },
+          "ongoing": { "label": "盐蚀磨损", "duration_days": 1.5, "mods": { "wear_mult": 1.30 } }
+        }
+      ]
+    },
+    {
+      "id": "env_meteor_dust",
+      "name": "微尘云",
+      "kind": "decision",
+      "category": "environment",
+      "desc": "高空飘落的细尘让采光舷窗蒙上薄灰，也影响了温室的换气。",
+      "options": [
+        {
+          "id": "seal_intake",
+          "label": "关闭进气口",
+          "desc": "降低通风负载与耗电，但温室二氧化碳交换变慢，生长略受影响。",
+          "effects": {},
+          "ongoing": { "label": "封闭节流", "duration_days": 2.0, "mods": { "power_use_mult": 0.88, "growth_mult": 0.90 } }
+        },
+        {
+          "id": "filter_screen",
+          "label": "加装滤网",
+          "desc": "消耗建材给进气口加装滤网，保持空气清洁并略微改善生长。",
+          "cost_materials": 9,
+          "effects": {},
+          "ongoing": { "label": "滤网护航", "duration_days": 2.0, "mods": { "growth_mult": 1.12, "wear_mult": 0.90 } }
+        }
+      ]
+    },
+    {
+      "id": "eq_pump_bearing",
+      "name": "水泵轴承异响",
+      "kind": "decision",
+      "category": "equipment",
+      "desc": "循环水泵发出周期性摩擦声，维修班判断轴承已经缺油磨损。",
+      "options": [
+        {
+          "id": "overhaul_bearing",
+          "label": "停机检修",
+          "desc": "消耗建材彻底保养并更换轴承，之后设备磨损降低。",
+          "cost_materials": 8,
+          "effects": {},
+          "ongoing": { "label": "轴承保养", "duration_days": 2.0, "mods": { "wear_mult": 0.85 } }
+        },
+        {
+          "id": "run_degraded",
+          "label": "带病运行",
+          "desc": "暂不拆机，拆下旧件回收建材，但耗电与磨损都会上升。",
+          "effects": { "materials": 10 },
+          "ongoing": { "label": "带病运转", "duration_days": 1.5, "mods": { "power_use_mult": 1.18, "wear_mult": 1.25 } }
+        }
+      ]
+    },
+    {
+      "id": "eq_battery_swell",
+      "name": "储能电芯鼓包",
+      "kind": "decision",
+      "category": "equipment",
+      "desc": "巡检发现一组储能电芯外壳轻微鼓包，必须决定更换还是限流。",
+      "options": [
+        {
+          "id": "replace_cells",
+          "label": "更换电芯",
+          "desc": "消耗建材更换整组电芯，立即回充并提升发电效率。",
+          "cost_materials": 12,
+          "effects": { "battery": 20 },
+          "ongoing": { "label": "电芯焕新", "duration_days": 2.0, "mods": { "power_gen_delta": 4.0 } }
+        },
+        {
+          "id": "limit_current",
+          "label": "限流降载",
+          "desc": "保守限流运行，降低整站耗电但损失少量蓄电。",
+          "effects": { "battery": -5 },
+          "ongoing": { "label": "限流保护", "duration_days": 2.0, "mods": { "power_use_mult": 0.85 } }
+        }
+      ]
+    },
+    {
+      "id": "eq_lamp_flicker",
+      "name": "灯管频闪",
+      "kind": "decision",
+      "category": "equipment",
+      "desc": "多盏暖灯灯管出现高频闪烁，植物补光变得不稳定。",
+      "options": [
+        {
+          "id": "replace_ballast",
+          "label": "更换镇流器",
+          "desc": "消耗建材换上新镇流器，补光与辐射热效率提升。",
+          "cost_materials": 6,
+          "effects": {},
+          "ongoing": { "label": "稳定补光", "duration_days": 2.0, "mods": { "growth_mult": 1.08, "heat_output_mult": 1.06 } }
+        },
+        {
+          "id": "dim_mode",
+          "label": "调低功率",
+          "desc": "降低灯组功率以省电并回收旧件，作物生长略受影响。",
+          "effects": { "materials": 5 },
+          "ongoing": { "label": "低功照明", "duration_days": 2.0, "mods": { "power_use_mult": 0.88, "growth_mult": 0.94 } }
+        }
+      ]
+    },
+    {
+      "id": "eq_reactor_coolant",
+      "name": "循环液结晶",
+      "kind": "decision",
+      "category": "equipment",
+      "desc": "主热电核心的冷却循环液出现结晶，换热效率开始下降。",
+      "options": [
+        {
+          "id": "flush_exchanger",
+          "label": "清洗换热器",
+          "desc": "消耗建材清洗管路，恢复并小幅提升发电功率。",
+          "cost_materials": 10,
+          "effects": {},
+          "ongoing": { "label": "换热优化", "duration_days": 2.0, "mods": { "power_gen_delta": 8.0 } }
+        },
+        {
+          "id": "bypass_line",
+          "label": "旁路运行",
+          "desc": "临时旁路结晶管路，回收备件应急，但发电功率下降。",
+          "effects": { "materials": 12 },
+          "ongoing": { "label": "旁路降压", "duration_days": 1.5, "mods": { "power_gen_delta": -5.0, "power_use_mult": 0.92 } }
+        }
+      ]
+    },
+    {
+      "id": "eq_sensor_drift",
+      "name": "传感器漂移",
+      "kind": "decision",
+      "category": "equipment",
+      "desc": "温湿度探头读数出现漂移，自动调控开始不太听指挥。",
+      "options": [
+        {
+          "id": "calibrate_probes",
+          "label": "校准探头",
+          "desc": "消耗建材校准全部传感器，环境控制与维修效率提升。",
+          "cost_materials": 7,
+          "effects": {},
+          "ongoing": { "label": "传感精准", "duration_days": 2.0, "mods": { "growth_mult": 1.10, "repair_rate_mult": 1.15 } }
+        },
+        {
+          "id": "manual_experience",
+          "label": "凭经验运行",
+          "desc": "拆下旧探头回收建材，但环境控制变差、储粮更易腐败。",
+          "effects": { "materials": 9 },
+          "ongoing": { "label": "经验盲操", "duration_days": 1.5, "mods": { "growth_mult": 0.90, "spoil_mult": 1.20 } }
+        }
+      ]
+    },
+    {
+      "id": "eq_airlock_valve",
+      "name": "气闸阀结冰",
+      "kind": "decision",
+      "category": "equipment",
+      "desc": "气闸门密封阀被冰霜卡住，关门变慢导致边界热损上升。",
+      "options": [
+        {
+          "id": "defrost_seal",
+          "label": "除冰换密封",
+          "desc": "消耗建材除冰并更换密封圈，边界热量流失降低。",
+          "cost_materials": 9,
+          "effects": {},
+          "ongoing": { "label": "气密恢复", "duration_days": 2.0, "mods": { "leak_mult": 0.88 } }
+        },
+        {
+          "id": "slow_cycle",
+          "label": "慢速开关",
+          "desc": "人工慢速操作气闸，回收旧密封件，但热损略增、磨损略降。",
+          "effects": { "materials": 6 },
+          "ongoing": { "label": "慢速气闸", "duration_days": 1.5, "mods": { "leak_mult": 1.14, "wear_mult": 0.90 } }
+        }
+      ]
+    },
+    {
+      "id": "eq_antenna_ice",
+      "name": "天线覆冰",
+      "kind": "decision",
+      "category": "equipment",
+      "desc": "通讯塔天线阵列被冰层包裹，信号收发抖动严重。",
+      "options": [
+        {
+          "id": "climb_deice",
+          "label": "人工除冰",
+          "desc": "派队员登塔敲冰，立即推进通讯修复并提升后续通讯效率。",
+          "effects": { "comm_pct": 6 },
+          "ongoing": { "label": "天线通畅", "duration_days": 2.0, "mods": { "comm_rate_mult": 1.25 } }
+        },
+        {
+          "id": "heat_deice",
+          "label": "加热融冰",
+          "desc": "启用伴热电缆融冰，消耗蓄电但仍能保持通讯效率。",
+          "effects": { "battery": -10 },
+          "ongoing": { "label": "伴热融冰", "duration_days": 1.5, "mods": { "comm_rate_mult": 1.15, "power_use_mult": 1.12 } }
+        }
+      ]
+    },
+    {
+      "id": "crew_insomnia",
+      "name": "极夜失眠",
+      "kind": "decision",
+      "category": "crew",
+      "desc": "连续极夜打乱了生物钟，几名队员夜里辗转难眠，白天无精打采。",
+      "options": [
+        {
+          "id": "night_talk",
+          "label": "组织夜谈",
+          "desc": "围炉夜话缓解焦虑， morale 提升并加快后续士气恢复。",
+          "effects": { "crew_morale": 8 },
+          "ongoing": { "label": "夜谈舒怀", "duration_days": 2.0, "mods": { "morale_recovery_mult": 1.28 } }
+        },
+        {
+          "id": "herbal_tea",
+          "label": "配发药草茶",
+          "desc": "消耗少量生鲜熬制药草茶，安抚情绪并让队员干活更有劲。",
+          "cost_food": 3,
+          "effects": { "crew_morale": 4, "crew_warmth": 5 },
+          "ongoing": { "label": "药草安神", "duration_days": 2.0, "mods": { "morale_recovery_mult": 1.15, "repair_rate_mult": 1.10 } }
+        }
+      ]
+    },
+    {
+      "id": "crew_sprain",
+      "name": "队员扭伤",
+      "kind": "decision",
+      "category": "crew",
+      "desc": "一名队员在湿滑过道扭伤了脚踝，需要决定是药膏理疗还是调整排班。",
+      "options": [
+        {
+          "id": "med_gel",
+          "label": "药膏理疗",
+          "desc": "用苔藓药膏热敷并补充口粮，士气恢复更快。",
+          "effects": { "crew_warmth": 10, "crew_hunger": 6 },
+          "ongoing": { "label": "药膏理疗", "duration_days": 1.5, "mods": { "morale_recovery_mult": 1.15 } }
+        },
+        {
+          "id": "light_duty",
+          "label": "安排轻班",
+          "desc": "暂时减轻外勤，士气回升但通讯与降低负载略有帮助。",
+          "effects": { "crew_morale": 4 },
+          "ongoing": { "label": "轻班休整", "duration_days": 1.2, "mods": { "comm_rate_mult": 0.90, "power_use_mult": 0.94 } }
+        }
+      ]
+    },
+    {
+      "id": "crew_homesick",
+      "name": "思乡情绪",
+      "kind": "decision",
+      "category": "crew",
+      "desc": "救援遥遥无期，队员们的思乡情绪在队内蔓延。",
+      "options": [
+        {
+          "id": "broadcast_letters",
+          "label": "播放家书广播",
+          "desc": "朗读家属来信并播放录音，鼓舞士气并持续加快士气恢复。",
+          "effects": { "crew_morale": 10 },
+          "ongoing": { "label": "家书暖心", "duration_days": 2.0, "mods": { "morale_recovery_mult": 1.22 } }
+        },
+        {
+          "id": "feast",
+          "label": "加餐鼓舞",
+          "desc": "动用储粮加餐一顿，恢复饱食并使农耕更有干劲。",
+          "cost_food": 4,
+          "effects": { "crew_morale": 6, "crew_hunger": 8 },
+          "ongoing": { "label": "加餐鼓劲", "duration_days": 1.5, "mods": { "growth_mult": 1.06 } }
+        }
+      ]
+    },
+    {
+      "id": "crew_recipe",
+      "name": "私房菜谱",
+      "kind": "decision",
+      "category": "crew",
+      "desc": "炊事员翻出一本旧菜谱，用温室的边角料做出了新花样。",
+      "options": [
+        {
+          "id": "share_recipe",
+          "label": "推广热餐配方",
+          "desc": "改良热餐保存与烹调流程，立即多做热餐并延缓腐败。",
+          "effects": { "hot_meals": 2, "crew_hunger": 6 },
+          "ongoing": { "label": "食谱改良", "duration_days": 2.0, "mods": { "spoil_mult": 0.82 } }
+        },
+        {
+          "id": "hot_soup",
+          "label": "熬制暖身热汤",
+          "desc": "把热餐做成暖身汤，队员体温上升并持续加快士气恢复。",
+          "effects": { "hot_meals": 3, "crew_warmth": 10 },
+          "ongoing": { "label": "热汤暖身", "duration_days": 1.5, "mods": { "morale_recovery_mult": 1.12 } }
+        }
+      ]
+    },
+    {
+      "id": "crew_night_shift",
+      "name": "夜班争执",
+      "kind": "decision",
+      "category": "crew",
+      "desc": "寒夜值守分配不均引发争执，排班必须重新定夺。",
+      "options": [
+        {
+          "id": "democratic_roster",
+          "label": "民主排班",
+          "desc": "让队员自选时段并互相补位，士气回升且设备维修更高效。",
+          "effects": { "crew_morale": 4 },
+          "ongoing": { "label": "协作排班", "duration_days": 2.0, "mods": { "repair_rate_mult": 1.18 } }
+        },
+        {
+          "id": "captain_decides",
+          "label": "队长拍板",
+          "desc": "统一由队长调度，降低耗电与磨损，但队员 morale 受挫。",
+          "effects": { "crew_morale": -4 },
+          "ongoing": { "label": "集中调度", "duration_days": 2.0, "mods": { "power_use_mult": 0.92, "wear_mult": 0.90 } }
+        }
+      ]
+    },
+    {
+      "id": "crew_rescue_drill",
+      "name": "救援演练",
+      "kind": "decision",
+      "category": "crew",
+      "desc": "为保持状态，队里决定开展一次全站应急演练。",
+      "options": [
+        {
+          "id": "comm_drill",
+          "label": "通讯应急演练",
+          "desc": "模拟信号中断切换，立即推进通讯修复并提升通讯效率。",
+          "effects": { "comm_pct": 4 },
+          "ongoing": { "label": "通讯演练", "duration_days": 2.0, "mods": { "comm_rate_mult": 1.24 } }
+        },
+        {
+          "id": "repair_race",
+          "label": "抢修竞速演练",
+          "desc": "分组比拼抢修速度，回收拆解件并提升维修效率。",
+          "effects": { "materials": 6 },
+          "ongoing": { "label": "抢修演练", "duration_days": 2.0, "mods": { "repair_rate_mult": 1.25 } }
+        }
+      ]
     }
   ]
 }

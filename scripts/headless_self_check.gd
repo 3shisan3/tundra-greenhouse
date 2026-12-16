@@ -15,7 +15,7 @@ func _assert(cond: bool, msg: String) -> void:
 
 
 func _initialize() -> void:
-	print("=== tundra-greenhouse headless self-check (M0+M1-1..7 full suite) ===")
+	print("=== tundra-greenhouse headless self-check (M0+M1+M2-1..4 full suite) ===")
 	var loader := ConfigLoader.new()
 	_assert(loader.load_all(), "ConfigLoader.load_all() succeeds")
 	_assert(loader.buildable_ids.size() == 10, "10 buildable modules loaded for M2-2 (got %d)" % loader.buildable_ids.size())
@@ -623,6 +623,162 @@ func _initialize() -> void:
 	_assert(sim.grid.get_tile_insulation(sim.grid.idx(8, 2)) < wall_ins * 0.4, "Faulted thermal wall loses insulation until repaired")
 	sim.reset()
 
+	# 7I. M2-3: >=20 events library with env/equipment/crew decision events, branch choices & ongoing effects
+	sim.reset()
+	_assert(loader.event_order.size() >= 20, "M2-3 events library >= 20 events (got %d)" % loader.event_order.size())
+	_assert(loader.hazard_order.size() == 3 and loader.decision_order.size() >= 17, "M2-3 splits 3 hazard events + >=17 decision events (%d/%d)" % [loader.hazard_order.size(), loader.decision_order.size()])
+	_assert(not loader.is_decision_event(loader.get_event("polar_storm")) and loader.is_decision_event(loader.get_event("env_aurora_warm_front")), "Hazard vs decision event classification is correct")
+	var cat_counts := {"environment": 0, "equipment": 0, "crew": 0}
+	var decision_schema_ok := true
+	for eid_k in loader.decision_order:
+		var ev_k: Dictionary = loader.get_event(eid_k)
+		var cat_k := String(ev_k.get("category", ""))
+		if cat_counts.has(cat_k):
+			cat_counts[cat_k] = int(cat_counts[cat_k]) + 1
+		else:
+			decision_schema_ok = false
+		var opts_k: Array = ev_k.get("options", [])
+		if opts_k.size() < 2:
+			decision_schema_ok = false
+		for opt_raw in opts_k:
+			if not (opt_raw is Dictionary):
+				decision_schema_ok = false
+				continue
+			var opt_k: Dictionary = opt_raw
+			if String(opt_k.get("label", "")).is_empty() or String(opt_k.get("desc", "")).is_empty():
+				decision_schema_ok = false
+			var ong_k: Variant = opt_k.get("ongoing", null)
+			if not (ong_k is Dictionary) or (ong_k as Dictionary).get("mods", {}).is_empty() or float((ong_k as Dictionary).get("duration_days", 0.0)) <= 0.0:
+				decision_schema_ok = false
+	_assert(decision_schema_ok, "All decision events have >=2 options with desc + ongoing mods/duration")
+	_assert(int(cat_counts["environment"]) >= 5 and int(cat_counts["equipment"]) >= 5 and int(cat_counts["crew"]) >= 5, "M2-3 covers environment/equipment/crew decision events (%s)" % str(cat_counts))
+
+	# Branch choice immediate + ongoing effect wired into live simulation (growth & temperature)
+	sim.reset()
+	var gr_before_d := sim.get_cell_growth_rate(10, 6)
+	var t_base_out := sim.get_outdoor_temp()
+	var wat_pre_d := sim.water
+	var warm_pre_d := float(sim.crew_agents[0]["warmth"])
+	var trg_d := sim.trigger_decision_event("env_aurora_warm_front")
+	_assert(bool(trg_d.get("ok", false)) and sim.has_pending_decision() and String(sim.pending_decision_id) == "env_aurora_warm_front", "Decision event triggers as pending with branch options")
+	var pend_sum := sim.get_pending_decision_summary()
+	_assert(bool(pend_sum.get("pending", false)) and (pend_sum.get("options", []) as Array).size() >= 2, "Pending decision exposes branch option list")
+	var pick_d := sim.choose_decision_option(0)
+	_assert(bool(pick_d.get("ok", false)) and not sim.has_pending_decision(), "Choosing a decision option resolves pending event")
+	_assert(sim.water >= wat_pre_d + 5.9 and float(sim.crew_agents[0]["warmth"]) >= warm_pre_d + 3.9, "Branch choice applies immediate effects (water +6, crew warmth +4)")
+	_assert(absf(sim.get_modifier_mult("growth_mult") - 1.12) < 0.001 and absf(sim.get_modifier_sum("outdoor_delta") - 4.0) < 0.001, "Branch choice registers ongoing modifiers (growth x1.12, outdoor +4C)")
+	_assert(sim.get_outdoor_temp() >= t_base_out + 3.9, "Ongoing outdoor delta raises live outdoor temperature (%.1f -> %.1f)" % [t_base_out, sim.get_outdoor_temp()])
+	var gr_after_d := sim.get_cell_growth_rate(10, 6)
+	_assert(float(gr_after_d["total"]) > float(gr_before_d["total"]) * 1.08, "Ongoing growth modifier raises live crop growth rate (%.2f -> %.2f)" % [float(gr_before_d["total"]), float(gr_after_d["total"])])
+	_assert(sim.decisions_resolved_count == 1 and sim.decision_history.size() == 1 and sim.used_decision_ids.has("env_aurora_warm_front"), "Decision history & used list recorded (non-repeatable per run)")
+	_assert(sim.active_modifiers.size() == 1 and sim.get_active_modifier_summaries().size() == 1, "Active ongoing modifier exposed in summary")
+	# Modifier expires after its duration
+	var dur_d := float(sim.active_modifiers[0]["duration_sec"])
+	sim._step_modifiers(dur_d + 0.5)
+	_assert(sim.active_modifiers.is_empty() and absf(sim.get_modifier_mult("growth_mult") - 1.0) < 0.001 and absf(sim.get_outdoor_temp() - t_base_out) < 0.05, "Ongoing modifier expires cleanly after duration and restores baseline")
+
+	# Power-use modifier & battery branch + option affordability guard
+	sim.reset()
+	var pwr_pre_d := sim.power_use
+	sim.trigger_decision_event("eq_battery_swell")
+	var bat_pre_d := sim.battery_charge
+	var pick_bs := sim.choose_decision_option(1)
+	_assert(bool(pick_bs.get("ok", false)) and sim.battery_charge <= bat_pre_d - 4.9, "Battery branch applies immediate -5 charge")
+	_assert(sim.power_use < pwr_pre_d * 0.9 and absf(sim.get_modifier_mult("power_use_mult") - 0.85) < 0.001, "Ongoing power_use_mult lowers live station power draw (%.1f -> %.1fW)" % [pwr_pre_d, sim.power_use])
+	sim.reset()
+	sim.trigger_decision_event("env_ice_quake")
+	sim.materials = 3
+	_assert(not sim.is_decision_option_available(0), "Costly decision option reported unavailable when materials insufficient")
+	var poor_pick := sim.choose_decision_option(0)
+	_assert(not bool(poor_pick.get("ok", false)) and sim.has_pending_decision() and sim.materials == 3, "Unaffordable branch rejected without resolving or deducting")
+	sim.materials = 100
+	var rich_pick := sim.choose_decision_option(0)
+	_assert(bool(rich_pick.get("ok", false)) and sim.materials == 88 and absf(sim.get_modifier_mult("wear_mult") - 0.78) < 0.001 and absf(sim.get_modifier_mult("leak_mult") - 0.85) < 0.001, "Affordable branch deducts 12 materials and registers wear/leak modifiers")
+
+	# Natural decision scheduler triggers unused events in order & skips used ones
+	sim.reset()
+	_assert(not sim.has_pending_decision() and sim.decision_timer > 20.0, "Decision timer starts at configured lead (%.1fs)" % sim.decision_timer)
+	var natural_pending := false
+	for _dn in range(90):
+		sim.step(0.5)
+		if sim.has_pending_decision():
+			natural_pending = true
+			break
+	_assert(natural_pending and String(sim.pending_decision_id) == loader.decision_order[0], "Periodic decision event naturally appears (id=%s)" % sim.pending_decision_id)
+	var nat_choice := sim.choose_decision_option(0)
+	_assert(bool(nat_choice.get("ok", false)) and sim.used_decision_ids.has(loader.decision_order[0]), "Natural decision resolves and records used id")
+	sim.decision_timer = 0.01
+	sim.step(0.2)
+	_assert(sim.has_pending_decision() and String(sim.pending_decision_id) != loader.decision_order[0], "Next decision picks a fresh unused event (%s)" % sim.pending_decision_id)
+
+	# 7J. M2-4: 3 switchable polar scenarios (30/45/60 days) with distinct layouts & difficulty
+	_assert(loader.scenario_order.size() == 3, "M2-4 loads 3 polar scenarios (got %d)" % loader.scenario_order.size())
+	_assert(loader.scenario_order == ["standard_station", "cold_front_outpost", "deep_winter_lab"], "Scenario order/ids match standard/outpost/lab")
+	var sc_std := loader.get_scenario("standard_station")
+	var sc_out := loader.get_scenario("cold_front_outpost")
+	var sc_lab := loader.get_scenario("deep_winter_lab")
+	_assert(int(sc_std.get("days", 0)) == 30 and int(sc_out.get("days", 0)) == 45 and int(sc_lab.get("days", 0)) == 60, "Scenario deadlines are 30/45/60 days")
+	_assert(String(sc_std.get("name", "")) == "标准站" and String(sc_out.get("name", "")) == "寒潮前哨" and String(sc_lab.get("name", "")) == "深冬科研站", "Scenario names match standard/outpost/lab Chinese names")
+	_assert(int((sc_std.get("grid", {}) as Dictionary).get("width", 0)) == 22 and int((sc_out.get("grid", {}) as Dictionary).get("width", 0)) == 20 and int((sc_lab.get("grid", {}) as Dictionary).get("width", 0)) == 26, "Three scenarios have distinct layouts (22x14 / 20x12 / 26x16)")
+	_assert((sc_out.get("starter_modules", []) as Array).size() != (sc_lab.get("starter_modules", []) as Array).size() and (sc_out.get("wall_windows", []) as Array) != (sc_std.get("wall_windows", []) as Array), "Scenario layouts differ in starter modules and window layout")
+
+	sim.reset()
+	_assert(sim.current_scenario_id == "standard_station" and sim.target_days == 30 and sim.grid.width == 22 and sim.grid.height == 14, "Default scenario is standard_station 30 days 22x14")
+	var out_base_t := sim.get_outdoor_temp()
+	var out_base_timer := sim.event_timer
+	var out_base_wear_d := 0.0
+	sim.step(1.0)
+	out_base_wear_d = 100.0 - sim.grid.module_durability[sim.grid.idx(8, 6)]
+	_assert(sim.set_scenario("cold_front_outpost"), "set_scenario switches to cold_front_outpost")
+	_assert(sim.target_days == 45 and sim.grid.width == 20 and sim.grid.height == 12 and sim.materials == 150 and sim.water == 80.0, "Outpost applies 45-day deadline, 20x12 layout and leaner starting resources")
+	_assert(sim.get_outdoor_temp() <= out_base_t - 3.5, "Outpost is colder than standard station (%.1f -> %.1f)" % [out_base_t, sim.get_outdoor_temp()])
+	_assert(sim.event_timer < out_base_timer and sim.event_timer <= 34.0 * 0.86 + 0.2, "Outpost shortens hazard lead time (%.1fs vs %.1fs)" % [sim.event_timer, out_base_timer])
+	sim.step(1.0)
+	var out_wear_d := 100.0 - sim.grid.module_durability[sim.grid.idx(7, 6)]
+	_assert(out_wear_d > out_base_wear_d * 1.05, "Outpost accelerates module wear vs standard (%.2f vs %.2f)" % [out_wear_d, out_base_wear_d])
+	_assert(sim.set_scenario("deep_winter_lab"), "set_scenario switches to deep_winter_lab")
+	_assert(sim.target_days == 60 and sim.grid.width == 26 and sim.grid.height == 16 and sim.materials == 240, "Lab applies 60-day deadline, 26x16 layout and richer starting stock")
+	_assert(sim.get_outdoor_temp() <= out_base_t - 6.5, "Lab deep winter is coldest (%.1fC)" % sim.get_outdoor_temp())
+	_assert(String(sim.get_scenario_info().get("name", "")) == "深冬科研站", "get_scenario_info reports active scenario name")
+	_assert(not sim.set_scenario("nonexistent_scenario") and sim.current_scenario_id == "deep_winter_lab", "Invalid scenario id rejected without changing current scenario")
+
+	# Deadline victory/defeat respects each scenario's target_days
+	for sid_dead in ["standard_station", "cold_front_outpost", "deep_winter_lab"]:
+		sim.set_scenario(sid_dead)
+		var td_dead := sim.target_days
+		sim.day = td_dead
+		sim.comm_repair_pct = 40.0
+		sim.step(0.1)
+		_assert(sim.game_outcome == "playing", "%s stays playable on its final day %d" % [sid_dead, td_dead])
+		sim.day = td_dead + 1
+		sim.step(0.1)
+		_assert(sim.game_outcome == "defeat", "%s ends in defeat after day %d" % [sid_dead, td_dead])
+	sim.set_scenario("standard_station")
+	_assert(sim.day == 1 and sim.target_days == 30 and sim.materials == 180 and sim.grid.width == 22, "Switching back to standard restores baseline 30-day run")
+
+	# Save/load roundtrip preserves scenario, deadline, decisions, ongoing modifiers & grid
+	sim.reset()
+	sim.set_scenario("deep_winter_lab")
+	sim.trigger_decision_event("env_thaw_pool")
+	sim.choose_decision_option(0) # water +35, spoil_mult 1.35 for 2 days
+	sim.try_build(12, 8, "heater")
+	sim.day = 12
+	sim.materials = 111
+	sim.water = 77.5
+	sim.comm_repair_pct = 33.3
+	sim.cold_storage_enabled = true
+	var saved := sim.export_save_state()
+	sim.set_scenario("standard_station")
+	_assert(sim.current_scenario_id == "standard_station" and sim.target_days == 30, "Switching away before loading changes scenario/deadline")
+	var imp := sim.import_save_state(saved)
+	_assert(bool(imp.get("ok", false)), "import_save_state accepts valid save (%s)" % String(imp.get("reason", "")))
+	_assert(sim.current_scenario_id == "deep_winter_lab" and sim.target_days == 60 and sim.grid.width == 26 and sim.grid.height == 16, "Save/load restores scenario, 60-day deadline and 26x16 grid")
+	_assert(sim.day == 12 and sim.materials == 111 and absf(sim.water - 77.5) < 0.2 and absf(sim.comm_repair_pct - 33.3) < 0.05, "Save/load restores day, resources and comm progress (day=%d mat=%d water=%.2f comm=%.2f)" % [sim.day, sim.materials, sim.water, sim.comm_repair_pct])
+	_assert(sim.decision_history.size() == 1 and sim.used_decision_ids.has("env_thaw_pool") and absf(sim.get_modifier_mult("spoil_mult") - 1.35) < 0.001, "Save/load restores decision history and ongoing modifiers")
+	_assert(sim.grid.module_ids[sim.grid.idx(12, 8)] == "heater" and sim.cold_storage_enabled, "Save/load restores built modules and flags")
+	_assert(not bool(sim.import_save_state({"version": 99}).get("ok", true)) and sim.current_scenario_id == "deep_winter_lab", "Import rejects incompatible save version without clobbering run")
+	sim.set_scenario("standard_station")
+
 	# 8. Queue Main scene for frame-1 HUD, Overlay, Pause Mask, Schedule Panel, Crew Collapse & SFX integration (M0-4 / M0-5 / M1-3 / M1-4)
 	var main_packed: PackedScene = load("res://scenes/main.tscn")
 	_assert(main_packed != null, "Main scene loads cleanly")
@@ -727,6 +883,31 @@ func _process(_delta: float) -> bool:
 		_main_node.call("_trigger_emergency_action")
 		var st_ev: Dictionary = _main_node.call("get_hud_state")
 		_assert(bool(st_ev.get("event_mitigated", false)) and String(st_ev.get("event_id", "")) == "polar_storm", "HUD emergency action mitigates forecasted polar_storm")
+
+		# M2-3 / M2-4 HUD hooks: scenario menu switch & decision modal choice
+		var st_m2_init: Dictionary = _main_node.call("get_hud_state")
+		_assert(int(st_m2_init.get("event_total", 0)) >= 20 and int(st_m2_init.get("decision_event_count", 0)) >= 17, "HUD exposes event library counts (total=%d, decisions=%d)" % [int(st_m2_init.get("event_total", 0)), int(st_m2_init.get("decision_event_count", 0))])
+		_assert(String(st_m2_init.get("scenario_id", "")) == "standard_station" and int(st_m2_init.get("scenario_count", 0)) == 3 and int(st_m2_init.get("scenario_days", 0)) == 30, "HUD reports default standard_station scenario (count=3, 30d)")
+		_main_node.call("toggle_scenario_panel")
+		var st_m2_scp: Dictionary = _main_node.call("get_hud_state")
+		_assert(bool(st_m2_scp.get("scenario_panel_open", false)), "Scenario menu opens from HUD")
+		var sc_sel_ok: bool = _main_node.call("select_scenario", "cold_front_outpost")
+		var st_m2_out: Dictionary = _main_node.call("get_hud_state")
+		_assert(sc_sel_ok and String(st_m2_out.get("scenario_id", "")) == "cold_front_outpost" and int(st_m2_out.get("scenario_days", 0)) == 45 and int(st_m2_out.get("grid_width", 0)) == 20 and not bool(st_m2_out.get("scenario_panel_open", true)), "HUD scenario switch applies outpost 45d 20x12 and closes menu")
+		var sc_lab_ok: bool = _main_node.call("select_scenario", "deep_winter_lab")
+		var st_m2_lab: Dictionary = _main_node.call("get_hud_state")
+		_assert(sc_lab_ok and int(st_m2_lab.get("target_days", 0)) == 60 and int(st_m2_lab.get("grid_height", 0)) == 16, "HUD scenario switch applies lab 60d 26x16")
+		_main_node.call("select_scenario", "standard_station")
+		var st_m2_back: Dictionary = _main_node.call("get_hud_state")
+		_assert(String(st_m2_back.get("scenario_id", "")) == "standard_station" and int(st_m2_back.get("target_days", 0)) == 30, "HUD can switch back to standard station")
+		_main_node.sim.trigger_decision_event("env_aurora_warm_front")
+		_main_node.call("_refresh_hud")
+		var st_m2_dec: Dictionary = _main_node.call("get_hud_state")
+		_assert(bool(st_m2_dec.get("decision_pending", false)) and String(st_m2_dec.get("decision_name", "")) == "极光暖流", "Pending decision appears in HUD state")
+		_main_node.call("_choose_decision", 0)
+		_main_node.call("_refresh_hud")
+		var st_m2_dec2: Dictionary = _main_node.call("get_hud_state")
+		_assert(not bool(st_m2_dec2.get("decision_pending", true)) and int(st_m2_dec2.get("decision_choice_count", 0)) >= 1 and int(st_m2_dec2.get("modifier_count", 0)) >= 1, "HUD choice resolves decision and applies ongoing modifier")
 
 		root.remove_child(_main_node)
 		_main_node.free()

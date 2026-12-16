@@ -11,6 +11,11 @@ var crew_defs: Array[Dictionary] = []
 var events_config: Dictionary = {}
 var events: Dictionary = {}
 var event_order: Array[String] = []
+var hazard_order: Array[String] = []
+var decision_order: Array[String] = []
+var scenarios: Dictionary = {}
+var scenario_order: Array[String] = []
+var default_scenario_id: String = ""
 var load_errors: Array[String] = []
 
 
@@ -25,12 +30,18 @@ func load_all() -> bool:
 	events_config.clear()
 	events.clear()
 	event_order.clear()
+	hazard_order.clear()
+	decision_order.clear()
+	scenarios.clear()
+	scenario_order.clear()
+	default_scenario_id = ""
 
 	config = _read_json_dict("res://data/config.json")
 	var modules_doc := _read_json_dict("res://data/modules.json")
 	var crops_doc := _read_json_dict("res://data/crops.json")
 	var crew_doc := _read_json_dict("res://data/crew.json")
 	var events_doc := _read_json_dict("res://data/events.json")
+	var scenarios_doc := _read_json_dict("res://data/scenarios.json")
 
 	if modules_doc.has("modules") and modules_doc["modules"] is Array:
 		for raw_item in modules_doc["modules"]:
@@ -78,10 +89,38 @@ func load_all() -> bool:
 				continue
 			events[eid] = ev
 			event_order.append(eid)
+			if is_decision_event(ev):
+				decision_order.append(eid)
+			else:
+				hazard_order.append(eid)
 	else:
 		load_errors.append("events.json 缺少 events 数组")
 
+	if scenarios_doc.has("scenarios") and scenarios_doc["scenarios"] is Array:
+		default_scenario_id = String(scenarios_doc.get("default_scenario", ""))
+		for raw_sc in scenarios_doc["scenarios"]:
+			if not (raw_sc is Dictionary):
+				continue
+			var sc: Dictionary = raw_sc
+			var sid := String(sc.get("id", ""))
+			if sid.is_empty():
+				continue
+			scenarios[sid] = sc
+			scenario_order.append(sid)
+			if default_scenario_id.is_empty():
+				default_scenario_id = sid
+		if not scenarios.has(default_scenario_id) and not scenario_order.is_empty():
+			default_scenario_id = scenario_order[0]
+	else:
+		load_errors.append("scenarios.json 缺少 scenarios 数组")
+
 	return load_errors.is_empty() and not config.is_empty()
+
+
+func is_decision_event(ev: Dictionary) -> bool:
+	if String(ev.get("kind", "")) == "decision":
+		return true
+	return ev.has("options") and ev["options"] is Array and not (ev["options"] as Array).is_empty()
 
 
 func get_module(module_id: String) -> Dictionary:
@@ -94,6 +133,32 @@ func get_crop(crop_id: String) -> Dictionary:
 
 func get_event(event_id: String) -> Dictionary:
 	return events.get(event_id, {})
+
+
+func get_scenario(scenario_id: String) -> Dictionary:
+	return scenarios.get(scenario_id, {})
+
+
+func get_effective_config(scenario_id: String = "") -> Dictionary:
+	var base: Dictionary = config.duplicate(true)
+	if scenario_id.is_empty():
+		scenario_id = default_scenario_id
+	var sc := get_scenario(scenario_id)
+	if sc.is_empty():
+		return base
+	if sc.has("grid") and sc["grid"] is Dictionary:
+		var merged_grid: Dictionary = (base.get("grid", {}) as Dictionary).duplicate(true)
+		for k in (sc["grid"] as Dictionary):
+			merged_grid[k] = sc["grid"][k]
+		base["grid"] = merged_grid
+	for key in ["starting_resources", "wall_windows", "wall_airlocks", "fixed_facilities", "starter_modules", "decor_rocks"]:
+		if sc.has(key):
+			base[key] = (sc[key] as Variant)
+	if sc.has("days"):
+		var time_cfg: Dictionary = (base.get("time", {}) as Dictionary).duplicate(true)
+		time_cfg["target_days"] = int(sc["days"])
+		base["time"] = time_cfg
+	return base
 
 
 func _read_json_dict(path: String) -> Dictionary:

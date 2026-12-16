@@ -1,0 +1,153 @@
+{
+  "default_scenario": "standard_station",
+  "scenarios": [
+    {
+      "id": "standard_station",
+      "name": "标准站",
+      "days": 30,
+      "difficulty": "标准",
+      "difficulty_rating": 1,
+      "desc": "极地标准温室站：22×14 规整舱体，30 天内修复通讯塔即可获救，资源与气候均衡，适合熟悉全部系统。",
+      "grid": { "width": 22, "height": 14, "indoor_rect": [3, 2, 16, 10] },
+      "starting_resources": {
+        "materials": 180,
+        "food": 24,
+        "water": 100,
+        "battery_charge": 65.0,
+        "base_battery_cap": 100.0
+      },
+      "wall_windows": [
+        [7, 1], [8, 1], [13, 1], [14, 1],
+        [7, 12], [8, 12], [13, 12], [14, 12]
+      ],
+      "wall_airlocks": [[2, 6], [19, 6]],
+      "fixed_facilities": [
+        { "id": "reactor", "x": 4, "y": 6 },
+        { "id": "kitchen_hub", "x": 4, "y": 4 },
+        { "id": "comm_tower", "x": 17, "y": 6 }
+      ],
+      "starter_modules": [
+        { "id": "heater", "x": 8, "y": 6 },
+        { "id": "grow_lamp", "x": 10, "y": 5 },
+        { "id": "planter", "x": 9, "y": 5, "crop": "frost_sprout", "progress": 0.45 },
+        { "id": "planter", "x": 11, "y": 5, "crop": "tundra_potato", "progress": 0.28 },
+        { "id": "planter", "x": 10, "y": 6, "crop": "frost_sprout", "progress": 0.72 },
+        { "id": "battery", "x": 5, "y": 9 },
+        { "id": "rest_pod", "x": 15, "y": 3 }
+      ],
+      "decor_rocks": [
+        [1, 1, 0], [0, 5, 1], [1, 11, 2], [20, 2, 1], [21, 8, 0],
+        [19, 13, 2], [7, 0, 1], [14, 0, 0], [6, 13, 2], [15, 13, 1]
+      ],
+      "modifiers": {
+        "outdoor_temp_delta": 0.0,
+        "night_temp_drop_delta": 0.0,
+        "wall_leak_mult": 1.0,
+        "wear_mult": 1.0,
+        "event_interval_mult": 1.0,
+        "decision_interval_mult": 1.0,
+        "spoil_mult": 1.0
+      }
+    },
+    {
+      "id": "cold_front_outpost",
+      "name": "寒潮前哨",
+      "days": 45,
+      "difficulty": "严苛",
+      "difficulty_rating": 2,
+      "desc": "寒潮前哨：20×12 紧凑前哨站，采光窗更密集、室外更冷、灾害与抉择更频繁；需在 45 天内修复通讯并精打细算每一份建材。",
+      "grid": { "width": 20, "height": 12, "indoor_rect": [2, 2, 16, 8] },
+      "starting_resources": {
+        "materials": 150,
+        "food": 20,
+        "water": 80,
+        "battery_charge": 50.0,
+        "base_battery_cap": 90.0
+      },
+      "wall_windows": [
+        [6, 1], [7, 1], [12, 1], [13, 1],
+        [6, 10], [7, 10], [12, 10], [13, 10]
+      ],
+      "wall_airlocks": [[1, 6], [18, 6]],
+      "fixed_facilities": [
+        { "id": "reactor", "x": 3, "y": 6 },
+        { "id": "kitchen_hub", "x": 3, "y": 4 },
+        { "id": "comm_tower", "x": 15, "y": 6 }
+      ],
+      "starter_modules": [
+        { "id": "heater", "x": 7, "y": 6 },
+        { "id": "grow_lamp", "x": 9, "y": 5 },
+        { "id": "planter", "x": 8, "y": 5, "crop": "frost_sprout", "progress": 0.40 },
+        { "id": "planter", "x": 10, "y": 5, "crop": "tundra_potato", "progress": 0.25 },
+        { "id": "planter", "x": 8, "y": 6, "crop": "permafrost_beet", "progress": 0.55 },
+        { "id": "battery", "x": 4, "y": 8 },
+        { "id": "rest_pod", "x": 14, "y": 3 }
+      ],
+      "decor_rocks": [
+        [0, 3, 0], [0, 9, 1], [19, 2, 2], [19, 8, 1],
+        [5, 0, 1], [14, 0, 2], [5, 11, 0], [14, 11, 1]
+      ],
+      "modifiers": {
+        "outdoor_temp_delta": -4.0,
+        "night_temp_drop_delta": 2.0,
+        "wall_leak_mult": 1.12,
+        "wear_mult": 1.12,
+        "event_interval_mult": 0.86,
+        "decision_interval_mult": 0.88,
+        "spoil_mult": 1.08
+      }
+    },
+    {
+      "id": "deep_winter_lab",
+      "name": "深冬科研站",
+      "days": 60,
+      "difficulty": "极寒长线",
+      "difficulty_rating": 3,
+      "desc": "深冬科研站：26×16 大型双层舷窗舱体，起步物资更充裕但极寒更深、磨损与热损更高；必须在 60 个极夜日内维持温室并修好通讯。",
+      "grid": { "width": 26, "height": 16, "indoor_rect": [3, 2, 20, 12] },
+      "starting_resources": {
+        "materials": 240,
+        "food": 30,
+        "water": 120,
+        "battery_charge": 80.0,
+        "base_battery_cap": 120.0
+      },
+      "wall_windows": [
+        [8, 1], [9, 1], [16, 1], [17, 1],
+        [8, 14], [9, 14], [16, 14], [17, 14]
+      ],
+      "wall_airlocks": [[2, 8], [23, 8]],
+      "fixed_facilities": [
+        { "id": "reactor", "x": 4, "y": 8 },
+        { "id": "kitchen_hub", "x": 4, "y": 5 },
+        { "id": "comm_tower", "x": 21, "y": 8 }
+      ],
+      "starter_modules": [
+        { "id": "heater", "x": 8, "y": 8 },
+        { "id": "grow_lamp", "x": 11, "y": 5 },
+        { "id": "grow_lamp", "x": 14, "y": 5 },
+        { "id": "planter", "x": 10, "y": 5, "crop": "glacier_wheat", "progress": 0.35 },
+        { "id": "planter", "x": 12, "y": 5, "crop": "frost_sprout", "progress": 0.50 },
+        { "id": "planter", "x": 13, "y": 5, "crop": "frost_berry", "progress": 0.30 },
+        { "id": "planter", "x": 11, "y": 6, "crop": "tundra_potato", "progress": 0.60 },
+        { "id": "planter", "x": 13, "y": 6, "crop": "polar_moss", "progress": 0.45 },
+        { "id": "planter", "x": 10, "y": 7, "crop": "glacier_wheat", "progress": 0.20 },
+        { "id": "battery", "x": 5, "y": 11 },
+        { "id": "rest_pod", "x": 19, "y": 3 }
+      ],
+      "decor_rocks": [
+        [0, 4, 0], [0, 11, 1], [25, 3, 2], [25, 12, 0],
+        [7, 0, 1], [18, 0, 0], [7, 15, 2], [18, 15, 1]
+      ],
+      "modifiers": {
+        "outdoor_temp_delta": -7.0,
+        "night_temp_drop_delta": 2.0,
+        "wall_leak_mult": 1.22,
+        "wear_mult": 1.22,
+        "event_interval_mult": 0.78,
+        "decision_interval_mult": 0.82,
+        "spoil_mult": 1.12
+      }
+    }
+  ]
+}

@@ -13,6 +13,9 @@ signal event_started(event_id: String, title: String, desc: String)
 signal event_resolved(event_id: String, title: String, mitigated: bool)
 signal food_spoiled(crop_name: String, amount: int)
 signal meal_cooked(hot_meals_total: int, raw_used: int)
+signal decision_offered(event_id: String, title: String, desc: String, options: Array)
+signal decision_resolved(event_id: String, option_label: String, summary: String)
+signal scenario_changed(scenario_id: String, scenario_name: String)
 
 const DUTY_ORDER: Array[String] = ["farm", "cook", "repair", "comm", "rest"]
 const DUTY_NAMES := {
@@ -102,6 +105,29 @@ var events_triggered_count: int = 0
 var events_mitigated_count: int = 0
 var _event_cycle_cooldown: float = 36.0
 
+# M2-4 Scenario state
+var current_scenario_id: String = ""
+var scenario_outdoor_temp_delta: float = 0.0
+var scenario_night_temp_drop_delta: float = 0.0
+var scenario_wall_leak_mult: float = 1.0
+var scenario_wear_mult: float = 1.0
+var scenario_event_interval_mult: float = 1.0
+var scenario_decision_interval_mult: float = 1.0
+var scenario_spoil_mult: float = 1.0
+
+# M2-3 Decision events with branch choices & ongoing effects
+var decision_timer: float = 30.0
+var decision_first_sec: float = 30.0
+var decision_interval_sec: float = 40.0
+var decision_pending: bool = false
+var pending_decision_id: String = ""
+var pending_decision_def: Dictionary = {}
+var used_decision_ids: Array[String] = []
+var decision_history: Array[Dictionary] = []
+var active_modifiers: Array[Dictionary] = []
+var decision_triggered_count: int = 0
+var decisions_resolved_count: int = 0
+
 # Telemetry & outcome
 var avg_indoor_temp: float = 12.0
 var min_indoor_temp: float = 12.0
@@ -136,14 +162,26 @@ var _field_dirty: bool = true
 
 func setup(loader: ConfigLoader) -> void:
 	config_loader = loader
+	current_scenario_id = loader.default_scenario_id
 	grid = GreenhouseGrid.new()
-	grid.setup(loader)
 	reset()
 
 
 func reset() -> void:
-	grid.setup(config_loader)
-	var start_res: Dictionary = config_loader.config.get("starting_resources", {})
+	var eff_cfg := config_loader.get_effective_config(current_scenario_id)
+	if eff_cfg.is_empty():
+		eff_cfg = config_loader.config
+	var sc_def := config_loader.get_scenario(current_scenario_id)
+	var sc_mods: Dictionary = sc_def.get("modifiers", {}) if not sc_def.is_empty() else {}
+	scenario_outdoor_temp_delta = float(sc_mods.get("outdoor_temp_delta", 0.0))
+	scenario_night_temp_drop_delta = float(sc_mods.get("night_temp_drop_delta", 0.0))
+	scenario_wall_leak_mult = float(sc_mods.get("wall_leak_mult", 1.0))
+	scenario_wear_mult = float(sc_mods.get("wear_mult", 1.0))
+	scenario_event_interval_mult = float(sc_mods.get("event_interval_mult", 1.0))
+	scenario_decision_interval_mult = float(sc_mods.get("decision_interval_mult", 1.0))
+	scenario_spoil_mult = float(sc_mods.get("spoil_mult", 1.0))
+	grid.setup(config_loader, eff_cfg)
+	var start_res: Dictionary = eff_cfg.get("starting_resources", {})
 	materials = int(start_res.get("materials", 180))
 	food = int(start_res.get("food", 24))
 	water = float(start_res.get("water", 100.0))
@@ -151,7 +189,7 @@ func reset() -> void:
 	base_battery_cap = float(start_res.get("base_battery_cap", 100.0))
 	battery_charge = float(start_res.get("battery_charge", 65.0))
 
-	var time_cfg: Dictionary = config_loader.config.get("time", {})
+	var time_cfg: Dictionary = eff_cfg.get("time", {})
 	target_days = int(time_cfg.get("target_days", 30))
 	slot_duration = float(time_cfg.get("slot_duration_sec", 18.0))
 	slots.clear()
@@ -161,12 +199,12 @@ func reset() -> void:
 	if slots.is_empty():
 		slots.append({"id": "day", "name": "白昼", "outdoor_temp": -18.0, "ambient_light": 40.0, "tint": [0.9, 0.95, 1.0]})
 
-	var thermal_cfg: Dictionary = config_loader.config.get("thermal", {})
+	var thermal_cfg: Dictionary = eff_cfg.get("thermal", {})
 	thermal_interval = float(thermal_cfg.get("step_interval_sec", 0.25))
 	diffusion_rate = float(thermal_cfg.get("diffusion_rate", 0.16))
 	outdoor_leak_rate = float(thermal_cfg.get("outdoor_leak_rate", 0.018))
 	wall_leak_rate = float(thermal_cfg.get("wall_leak_rate", 0.025))
-	night_temp_drop = float(thermal_cfg.get("night_temp_drop", 10.0))
+	night_temp_drop = float(thermal_cfg.get("night_temp_drop", 10.0)) + scenario_night_temp_drop_delta
 	night_leak_bonus = float(thermal_cfg.get("night_leak_bonus", 0.65))
 	peak_heater_heat_mult = float(thermal_cfg.get("peak_heater_heat_mult", 1.38))
 	peak_heater_power_mult = float(thermal_cfg.get("peak_heater_power_mult", 1.45))
@@ -179,8 +217,8 @@ func reset() -> void:
 	min_temp = float(thermal_cfg.get("min_temp", -60.0))
 	max_temp = float(thermal_cfg.get("max_temp", 42.0))
 
-	crew_rules = config_loader.config.get("crew_rules", {})
-	food_rules = config_loader.config.get("food_rules", {})
+	crew_rules = eff_cfg.get("crew_rules", {})
+	food_rules = eff_cfg.get("food_rules", {})
 
 	# M1-6 Fresh lots initialization (matches starting_resources.food exactly)
 	fresh_lots.clear()
@@ -195,17 +233,30 @@ func reset() -> void:
 	if sprout_part > 0:
 		add_fresh_food("frost_sprout", sprout_part)
 
-	# M1-5 Event system reset
+	# M1-5 Event system reset (scaled by scenario difficulty)
 	var ev_cfg: Dictionary = config_loader.events_config
-	_event_cycle_cooldown = float(ev_cfg.get("cycle_cooldown_sec", 36.0))
+	_event_cycle_cooldown = float(ev_cfg.get("cycle_cooldown_sec", 36.0)) * scenario_event_interval_mult
 	event_state = "calm"
 	current_event_id = ""
 	current_event_def = {}
-	event_timer = float(ev_cfg.get("first_forecast_sec", 34.0))
+	event_timer = float(ev_cfg.get("first_forecast_sec", 34.0)) * scenario_event_interval_mult
 	event_mitigated = false
 	event_cycle_index = 0
 	events_triggered_count = 0
 	events_mitigated_count = 0
+
+	# M2-3 Decision events & ongoing modifiers reset
+	decision_first_sec = float(ev_cfg.get("decision_first_sec", 30.0))
+	decision_interval_sec = float(ev_cfg.get("decision_interval_sec", 40.0))
+	decision_timer = decision_first_sec * scenario_decision_interval_mult
+	decision_pending = false
+	pending_decision_id = ""
+	pending_decision_def = {}
+	used_decision_ids.clear()
+	decision_history.clear()
+	active_modifiers.clear()
+	decision_triggered_count = 0
+	decisions_resolved_count = 0
 
 	day = 1
 	slot_index = 0
@@ -397,7 +448,8 @@ func get_outdoor_temp() -> float:
 	var day_extra := minf(4.0, float(maxi(day - 1, 0)) * 0.25)
 	var plunge := (night_temp_drop + day_extra) * night_factor
 	var ev_delta := get_event_outdoor_temp_delta()
-	return clampf(base - plunge + ev_delta, min_temp, 0.0)
+	var mod_delta := scenario_outdoor_temp_delta + get_modifier_sum("outdoor_delta")
+	return clampf(base - plunge + ev_delta + mod_delta, min_temp, 0.0)
 
 
 func get_peak_mode_label(mode: String = "") -> String:
@@ -629,12 +681,12 @@ func get_event_summary() -> Dictionary:
 
 
 func _step_events(dt: float) -> void:
-	if config_loader.event_order.is_empty():
+	if config_loader.hazard_order.is_empty():
 		return
 	event_timer -= dt
 	if event_state == "calm":
 		if event_timer <= 0.0:
-			var eid := config_loader.event_order[event_cycle_index % config_loader.event_order.size()]
+			var eid := config_loader.hazard_order[event_cycle_index % config_loader.hazard_order.size()]
 			event_cycle_index += 1
 			trigger_event_forecast(eid)
 	elif event_state == "forecast":
@@ -655,6 +707,517 @@ func _step_events(dt: float) -> void:
 			_recompute_power_and_capacity()
 			event_resolved.emit(old_id, old_name, was_mit)
 			toast_message.emit("%s 已平息，温室站恢复平稳运行" % old_name, false)
+
+# --- M2-3 Decision Events with Branch Choices & Ongoing Effects ---
+
+func get_day_length_sec() -> float:
+	return maxf(slot_duration * float(maxi(slots.size(), 1)), 12.0)
+
+
+func has_pending_decision() -> bool:
+	return decision_pending
+
+
+func get_pending_decision_summary() -> Dictionary:
+	if not decision_pending or pending_decision_def.is_empty():
+		return {"pending": false}
+	var opts: Array[Dictionary] = []
+	var raw_opts: Array = pending_decision_def.get("options", [])
+	for i in range(raw_opts.size()):
+		if not (raw_opts[i] is Dictionary):
+			continue
+		var opt: Dictionary = raw_opts[i]
+		opts.append({
+			"index": opts.size(),
+			"id": String(opt.get("id", "")),
+			"label": String(opt.get("label", "")),
+			"desc": String(opt.get("desc", "")),
+			"cost_materials": int(opt.get("cost_materials", 0)),
+			"cost_food": int(opt.get("cost_food", 0)),
+			"available": is_decision_option_available(opts.size()),
+		})
+	return {
+		"pending": true,
+		"id": pending_decision_id,
+		"name": String(pending_decision_def.get("name", pending_decision_id)),
+		"category": String(pending_decision_def.get("category", "")),
+		"desc": String(pending_decision_def.get("desc", "")),
+		"options": opts,
+	}
+
+
+func is_decision_option_available(option_index: int) -> bool:
+	if not decision_pending or pending_decision_def.is_empty():
+		return false
+	var options: Array = pending_decision_def.get("options", [])
+	if option_index < 0 or option_index >= options.size():
+		return false
+	if not (options[option_index] is Dictionary):
+		return false
+	var opt: Dictionary = options[option_index]
+	if materials < int(opt.get("cost_materials", 0)):
+		return false
+	if food < int(opt.get("cost_food", 0)):
+		return false
+	return true
+
+
+func trigger_decision_event(event_id: String) -> Dictionary:
+	if game_outcome != "playing":
+		return {"ok": false, "reason": "本局已结束"}
+	if decision_pending:
+		return {"ok": false, "reason": "已有待决事件"}
+	var ev := config_loader.get_event(event_id)
+	if ev.is_empty() or not config_loader.is_decision_event(ev):
+		return {"ok": false, "reason": "未知抉择事件"}
+	return _open_decision_event(event_id, ev)
+
+
+func _open_decision_event(event_id: String, ev: Dictionary) -> Dictionary:
+	decision_pending = true
+	pending_decision_id = event_id
+	pending_decision_def = ev
+	decision_triggered_count += 1
+	var title := String(ev.get("name", event_id))
+	var desc := String(ev.get("desc", ""))
+	var opts: Array = ev.get("options", [])
+	decision_offered.emit(event_id, title, desc, opts)
+	toast_message.emit("新事件：%s —— 请按 1/2 或点击按钮做出抉择" % title, true)
+	state_changed.emit()
+	return {"ok": true, "event_id": event_id, "title": title, "options": opts.size()}
+
+
+func _step_decisions(dt: float) -> void:
+	if decision_pending:
+		return
+	if config_loader.decision_order.is_empty():
+		return
+	decision_timer -= dt
+	if decision_timer > 0.0:
+		return
+	var pick_id := ""
+	for eid in config_loader.decision_order:
+		if not used_decision_ids.has(eid):
+			pick_id = eid
+			break
+	if pick_id.is_empty():
+		decision_timer = decision_interval_sec
+		return
+	var ev := config_loader.get_event(pick_id)
+	_open_decision_event(pick_id, ev)
+
+
+func choose_decision_option(option_index: int = 0) -> Dictionary:
+	if game_outcome != "playing":
+		return {"ok": false, "reason": "本局已结束"}
+	if not decision_pending or pending_decision_def.is_empty():
+		return {"ok": false, "reason": "当前没有待决事件"}
+	var options: Array = pending_decision_def.get("options", [])
+	if option_index < 0 or option_index >= options.size() or not (options[option_index] is Dictionary):
+		return {"ok": false, "reason": "无效的选项"}
+	var opt: Dictionary = options[option_index]
+	var cost_m := int(opt.get("cost_materials", 0))
+	var cost_f := int(opt.get("cost_food", 0))
+	if materials < cost_m:
+		var msg_m := "建材不足（需要 %d）" % cost_m
+		toast_message.emit(msg_m, true)
+		return {"ok": false, "reason": msg_m}
+	if food < cost_f:
+		var msg_f := "生鲜口粮不足（需要 %d）" % cost_f
+		toast_message.emit(msg_f, true)
+		return {"ok": false, "reason": msg_f}
+	if cost_m > 0:
+		materials -= cost_m
+	if cost_f > 0:
+		consume_fresh_food(cost_f)
+	var eff_raw: Variant = opt.get("effects", {})
+	_apply_decision_effects(eff_raw if eff_raw is Dictionary else {})
+	var ev_id := pending_decision_id
+	var ev_name := String(pending_decision_def.get("name", ev_id))
+	var opt_id := String(opt.get("id", "opt_%d" % option_index))
+	var opt_label := String(opt.get("label", opt_id))
+	var ongoing_summary := ""
+	var ongoing_raw: Variant = opt.get("ongoing", null)
+	if ongoing_raw is Dictionary and not (ongoing_raw as Dictionary).is_empty():
+		ongoing_summary = _apply_ongoing_modifier(ev_id, opt_id, ongoing_raw)
+	if not used_decision_ids.has(ev_id):
+		used_decision_ids.append(ev_id)
+	decision_history.append({
+		"event_id": ev_id, "event_name": ev_name,
+		"option_id": opt_id, "option_label": opt_label,
+		"day": day, "ongoing": ongoing_summary,
+	})
+	decisions_resolved_count += 1
+	decision_pending = false
+	pending_decision_id = ""
+	pending_decision_def = {}
+	decision_timer = decision_interval_sec * scenario_decision_interval_mult
+	_field_dirty = true
+	_update_peak_heating_state()
+	_recompute_power_and_capacity()
+	_recompute_light_and_humidity()
+	_update_storage_spoil_telemetry()
+	_update_telemetry()
+	var sum_txt := "抉择「%s」：%s" % [ev_name, opt_label]
+	if not ongoing_summary.is_empty():
+		sum_txt += "（持续效果：%s）" % ongoing_summary
+	decision_resolved.emit(ev_id, opt_label, ongoing_summary)
+	toast_message.emit(sum_txt, false)
+	state_changed.emit()
+	return {
+		"ok": true, "event_id": ev_id, "option_id": opt_id, "option_label": opt_label,
+		"ongoing": ongoing_summary, "active_modifiers": active_modifiers.size(),
+	}
+
+
+func _apply_decision_effects(eff: Dictionary) -> void:
+	if eff.is_empty():
+		return
+	if eff.has("materials"):
+		materials = maxi(0, materials + int(eff["materials"]))
+	if eff.has("water"):
+		water = clampf(water + float(eff["water"]), 0.0, 200.0)
+	if eff.has("food"):
+		var fd := int(eff["food"])
+		if fd > 0:
+			add_fresh_food("tundra_potato", fd)
+		elif fd < 0:
+			consume_fresh_food(-fd)
+	if eff.has("hot_meals"):
+		var max_meals := int(crew_rules.get("max_hot_meals", 12))
+		hot_meals = clampi(hot_meals + int(eff["hot_meals"]), 0, max_meals)
+	if eff.has("battery"):
+		battery_charge = clampf(battery_charge + float(eff["battery"]), 0.0, battery_capacity)
+	if eff.has("comm_pct"):
+		comm_repair_pct = clampf(comm_repair_pct + float(eff["comm_pct"]), 0.0, 100.0)
+	var cm := float(eff.get("crew_morale", 0.0))
+	var cw := float(eff.get("crew_warmth", 0.0))
+	var ch := float(eff.get("crew_hunger", 0.0))
+	if absf(cm) > 0.001 or absf(cw) > 0.001 or absf(ch) > 0.001:
+		for idx_c in range(crew_agents.size()):
+			var ag: Dictionary = crew_agents[idx_c]
+			if bool(ag.get("alive", true)):
+				ag["morale"] = clampf(float(ag["morale"]) + cm, 0.0, 100.0)
+				ag["warmth"] = clampf(float(ag["warmth"]) + cw, 0.0, 100.0)
+				ag["hunger"] = clampf(float(ag["hunger"]) + ch, 0.0, 100.0)
+				crew_agents[idx_c] = ag
+	var repair_all := int(eff.get("repair_all", 0))
+	if repair_all > 0:
+		var fixed_n := 0
+		for y in range(grid.height):
+			for x in range(grid.width):
+				var ii := grid.idx(x, y)
+				if not grid.module_ids[ii].is_empty() and grid.fixed_flags[ii] == 0 and (grid.module_faulted[ii] == 1 or grid.module_durability[ii] < 100.0):
+					grid.module_faulted[ii] = 0
+					grid.module_durability[ii] = 100.0
+					fixed_n += 1
+					if fixed_n >= repair_all:
+						return
+
+
+func _apply_ongoing_modifier(ev_id: String, opt_id: String, ongoing: Dictionary) -> String:
+	var label := String(ongoing.get("label", opt_id))
+	var dur_days := float(ongoing.get("duration_days", 1.5))
+	var dur_sec := maxf(dur_days * get_day_length_sec(), 1.0)
+	var mods_raw: Variant = ongoing.get("mods", {})
+	var mods: Dictionary = {}
+	if mods_raw is Dictionary:
+		for k in (mods_raw as Dictionary):
+			mods[String(k)] = float(mods_raw[k])
+	if mods.is_empty():
+		return ""
+	var mod_id := "%s__%s" % [ev_id, opt_id]
+	for existing in active_modifiers:
+		if String(existing.get("id", "")) == mod_id:
+			existing["remaining_sec"] = dur_sec
+			existing["duration_sec"] = dur_sec
+			existing["label"] = label
+			existing["mods"] = mods
+			return "%s %.1f天" % [label, dur_days]
+	active_modifiers.append({
+		"id": mod_id, "event_id": ev_id, "option_id": opt_id,
+		"label": label, "duration_sec": dur_sec, "remaining_sec": dur_sec,
+		"mods": mods,
+	})
+	return "%s %.1f天" % [label, dur_days]
+
+
+func _step_modifiers(dt: float) -> void:
+	if active_modifiers.is_empty():
+		return
+	var kept: Array[Dictionary] = []
+	var expired_names: Array[String] = []
+	for m in active_modifiers:
+		m["remaining_sec"] = float(m.get("remaining_sec", 0.0)) - dt
+		if float(m["remaining_sec"]) > 0.0:
+			kept.append(m)
+		else:
+			expired_names.append(String(m.get("label", "效果")))
+	active_modifiers = kept
+	if expired_names.size() > 0:
+		toast_message.emit("持续效果结束：%s" % "、".join(expired_names), false)
+		_field_dirty = true
+
+
+func get_modifier_mult(key: String) -> float:
+	var mult := 1.0
+	for m in active_modifiers:
+		var mods: Dictionary = m.get("mods", {})
+		if mods.has(key):
+			mult *= float(mods[key])
+	return mult
+
+
+func get_modifier_sum(key: String) -> float:
+	var total := 0.0
+	for m in active_modifiers:
+		var mods: Dictionary = m.get("mods", {})
+		if mods.has(key):
+			total += float(mods[key])
+	return total
+
+
+func get_active_modifier_summaries() -> Array[Dictionary]:
+	var out: Array[Dictionary] = []
+	var day_sec := get_day_length_sec()
+	for m in active_modifiers:
+		out.append({
+			"id": String(m.get("id", "")),
+			"label": String(m.get("label", "")),
+			"remaining_days": snappedf(float(m.get("remaining_sec", 0.0)) / day_sec, 0.01),
+			"duration_days": snappedf(float(m.get("duration_sec", 0.0)) / day_sec, 0.01),
+			"mods": (m.get("mods", {}) as Dictionary).duplicate(true),
+		})
+	return out
+
+
+func get_scenario_info() -> Dictionary:
+	var sc := config_loader.get_scenario(current_scenario_id)
+	if sc.is_empty():
+		return {
+			"id": current_scenario_id, "name": current_scenario_id, "days": target_days,
+			"difficulty": "标准", "difficulty_rating": 1, "desc": "",
+			"grid_width": grid.width if grid != null else 0, "grid_height": grid.height if grid != null else 0,
+			"outdoor_temp_delta": scenario_outdoor_temp_delta, "wall_leak_mult": scenario_wall_leak_mult,
+			"wear_mult": scenario_wear_mult, "event_interval_mult": scenario_event_interval_mult,
+		}
+	return {
+		"id": current_scenario_id,
+		"name": String(sc.get("name", current_scenario_id)),
+		"days": int(sc.get("days", target_days)),
+		"difficulty": String(sc.get("difficulty", "标准")),
+		"difficulty_rating": int(sc.get("difficulty_rating", 1)),
+		"desc": String(sc.get("desc", "")),
+		"grid_width": grid.width,
+		"grid_height": grid.height,
+		"outdoor_temp_delta": scenario_outdoor_temp_delta,
+		"wall_leak_mult": scenario_wall_leak_mult,
+		"wear_mult": scenario_wear_mult,
+		"event_interval_mult": scenario_event_interval_mult,
+	}
+
+
+func set_scenario(scenario_id: String) -> bool:
+	if not config_loader.scenarios.has(scenario_id):
+		toast_message.emit("未知场景：%s" % scenario_id, true)
+		return false
+	current_scenario_id = scenario_id
+	game_outcome = "playing"
+	reset()
+	var sc := get_scenario_info()
+	toast_message.emit("场景切换：%s（%d 天 · %s）" % [String(sc["name"]), int(sc["days"]), String(sc["difficulty"])], false)
+	scenario_changed.emit(current_scenario_id, String(sc["name"]))
+	state_changed.emit()
+	return true
+
+
+# --- M2-3/M2-4 Save & Load State (scenario, deadline, decisions, ongoing modifiers, grid) ---
+
+func export_save_state() -> Dictionary:
+	var g := grid
+	var crew_out: Array = []
+	for ag in crew_agents:
+		var c: Dictionary = ag.duplicate(true)
+		c["pos"] = [float(ag["pos"].x), float(ag["pos"].y)]
+		c["target"] = [float(ag["target"].x), float(ag["target"].y)]
+		crew_out.append(c)
+	return {
+		"version": 1,
+		"scenario_id": current_scenario_id,
+		"day": day, "target_days": target_days, "slot_index": slot_index, "slot_elapsed": slot_elapsed,
+		"total_sim_seconds": total_sim_seconds,
+		"materials": materials, "water": water, "hot_meals": hot_meals, "battery_charge": battery_charge,
+		"fresh_lots": fresh_lots.duplicate(true), "total_spoiled_food": total_spoiled_food,
+		"comm_repair_pct": comm_repair_pct, "total_harvested": total_harvested, "total_repairs": total_repairs,
+		"total_cooked_batches": total_cooked_batches,
+		"selected_crop_id": selected_crop_id, "cold_storage_enabled": cold_storage_enabled,
+		"peak_heating_mode": peak_heating_mode,
+		"active_modifiers": active_modifiers.duplicate(true),
+		"used_decision_ids": used_decision_ids.duplicate(),
+		"decision_history": decision_history.duplicate(true),
+		"decision_pending": decision_pending,
+		"pending_decision_id": pending_decision_id,
+		"decision_timer": decision_timer,
+		"decisions_resolved_count": decisions_resolved_count,
+		"bounds": {"width": g.width, "height": g.height},
+		"grid": {
+			"terrain": Array(g.terrain),
+			"wall_kind": Array(g.wall_kind),
+			"module_ids": Array(g.module_ids),
+			"fixed_flags": Array(g.fixed_flags),
+			"module_durability": Array(g.module_durability),
+			"module_faulted": Array(g.module_faulted),
+			"module_enabled": Array(g.module_enabled),
+			"temperature": Array(g.temperature),
+			"light_level": Array(g.light_level),
+			"humidity": Array(g.humidity),
+			"co2_level": Array(g.co2_level),
+			"crop_ids": Array(g.crop_ids),
+			"crop_progress": Array(g.crop_progress),
+			"crop_frost_damage": Array(g.crop_frost_damage),
+			"planter_tended_timer": Array(g.planter_tended_timer),
+			"decor_rocks": Array(g.decor_rocks),
+		},
+		"crew": crew_out,
+		"crew_schedules": crew_schedules.duplicate(true),
+	}
+
+
+func import_save_state(data: Dictionary) -> Dictionary:
+	if int(data.get("version", 0)) != 1:
+		return {"ok": false, "reason": "存档版本不兼容"}
+	var sid := String(data.get("scenario_id", ""))
+	if not config_loader.scenarios.has(sid):
+		return {"ok": false, "reason": "存档场景未知"}
+	var gd_raw: Variant = data.get("grid", {})
+	if not (gd_raw is Dictionary):
+		return {"ok": false, "reason": "存档缺少网格数据"}
+	var gd: Dictionary = gd_raw
+	var sc_cfg := config_loader.get_effective_config(sid)
+	var need_w := int((sc_cfg.get("grid", {}) as Dictionary).get("width", 22))
+	var need_h := int((sc_cfg.get("grid", {}) as Dictionary).get("height", 14))
+	var total := need_w * need_h
+	for key in ["terrain", "wall_kind", "module_ids", "fixed_flags", "module_durability", "module_faulted", "module_enabled", "temperature", "light_level", "humidity", "co2_level", "crop_ids", "crop_progress", "crop_frost_damage", "planter_tended_timer", "decor_rocks"]:
+		var arr_raw: Variant = gd.get(key, null)
+		if not (arr_raw is Array) or (arr_raw as Array).size() != total:
+			return {"ok": false, "reason": "存档网格数据尺寸不符: %s" % key}
+
+	current_scenario_id = sid
+	game_outcome = "playing"
+	reset()
+	var g := grid
+	g.terrain = PackedInt32Array(gd["terrain"])
+	g.wall_kind = PackedByteArray(gd["wall_kind"])
+	g.module_ids = PackedStringArray(gd["module_ids"])
+	g.fixed_flags = PackedByteArray(gd["fixed_flags"])
+	g.module_durability = PackedFloat32Array(gd["module_durability"])
+	g.module_faulted = PackedByteArray(gd["module_faulted"])
+	g.module_enabled = PackedByteArray(gd["module_enabled"])
+	g.temperature = PackedFloat32Array(gd["temperature"])
+	g.light_level = PackedFloat32Array(gd["light_level"])
+	g.humidity = PackedFloat32Array(gd["humidity"])
+	g.co2_level = PackedFloat32Array(gd["co2_level"])
+	g.crop_ids = PackedStringArray(gd["crop_ids"])
+	g.crop_progress = PackedFloat32Array(gd["crop_progress"])
+	g.crop_frost_damage = PackedFloat32Array(gd["crop_frost_damage"])
+	g.planter_tended_timer = PackedFloat32Array(gd["planter_tended_timer"])
+	g.decor_rocks = PackedInt32Array(gd["decor_rocks"])
+
+	day = int(data.get("day", 1))
+	slot_index = int(data.get("slot_index", 0)) % maxi(slots.size(), 1)
+	slot_elapsed = float(data.get("slot_elapsed", 0.0))
+	total_sim_seconds = float(data.get("total_sim_seconds", 0.0))
+	materials = int(data.get("materials", materials))
+	water = float(data.get("water", water))
+	hot_meals = int(data.get("hot_meals", hot_meals))
+	battery_charge = float(data.get("battery_charge", battery_charge))
+	cold_storage_enabled = bool(data.get("cold_storage_enabled", false))
+	if data.has("peak_heating_mode") and String(data["peak_heating_mode"]) in PEAK_MODE_ORDER:
+		peak_heating_mode = String(data["peak_heating_mode"])
+	selected_crop_id = String(data.get("selected_crop_id", selected_crop_id))
+	if config_loader.crops.has(selected_crop_id) == false:
+		selected_crop_id = config_loader.crop_order[0] if config_loader.crop_order.size() > 0 else "frost_sprout"
+	comm_repair_pct = float(data.get("comm_repair_pct", 0.0))
+	total_harvested = int(data.get("total_harvested", 0))
+	total_repairs = int(data.get("total_repairs", 0))
+	total_cooked_batches = int(data.get("total_cooked_batches", 0))
+	total_spoiled_food = int(data.get("total_spoiled_food", 0))
+
+	fresh_lots.clear()
+	var lots_raw: Variant = data.get("fresh_lots", [])
+	if lots_raw is Array:
+		for lot in (lots_raw as Array):
+			if lot is Dictionary:
+				fresh_lots.append((lot as Dictionary).duplicate(true))
+	_sync_food_from_lots()
+
+	active_modifiers.clear()
+	var mods_raw: Variant = data.get("active_modifiers", [])
+	if mods_raw is Array:
+		for m in (mods_raw as Array):
+			if m is Dictionary:
+				active_modifiers.append((m as Dictionary).duplicate(true))
+	used_decision_ids.clear()
+	var used_raw: Variant = data.get("used_decision_ids", [])
+	if used_raw is Array:
+		for uid in (used_raw as Array):
+			used_decision_ids.append(String(uid))
+	decision_history.clear()
+	var hist_raw: Variant = data.get("decision_history", [])
+	if hist_raw is Array:
+		for h in (hist_raw as Array):
+			if h is Dictionary:
+				decision_history.append((h as Dictionary).duplicate(true))
+	decision_pending = false
+	pending_decision_id = ""
+	pending_decision_def = {}
+	if bool(data.get("decision_pending", false)):
+		var pid := String(data.get("pending_decision_id", ""))
+		var pev := config_loader.get_event(pid)
+		if not pev.is_empty() and config_loader.is_decision_event(pev):
+			decision_pending = true
+			pending_decision_id = pid
+			pending_decision_def = pev
+	decision_timer = float(data.get("decision_timer", decision_interval_sec))
+	decisions_resolved_count = int(data.get("decisions_resolved_count", 0))
+	decision_triggered_count = decisions_resolved_count + (1 if decision_pending else 0)
+
+	var crew_raw: Variant = data.get("crew", [])
+	if crew_raw is Array and (crew_raw as Array).size() == crew_agents.size():
+		for i in range(crew_agents.size()):
+			var src_raw: Variant = (crew_raw as Array)[i]
+			if not (src_raw is Dictionary):
+				continue
+			var src: Dictionary = src_raw
+			var ag: Dictionary = crew_agents[i]
+			for key_c in ["hunger", "warmth", "morale", "alive", "scheduled_duty", "active_duty", "work_progress", "state", "status_detail", "target_cell"]:
+				if src.has(key_c):
+					ag[key_c] = src[key_c]
+			if src.has("pos") and src["pos"] is Array and (src["pos"] as Array).size() >= 2:
+				ag["pos"] = Vector2(float(src["pos"][0]), float(src["pos"][1]))
+			if src.has("target") and src["target"] is Array and (src["target"] as Array).size() >= 2:
+				ag["target"] = Vector2(float(src["target"][0]), float(src["target"][1]))
+			if src.has("path_goal"):
+				ag["path_goal"] = src["path_goal"]
+			ag["path"] = [] as Array[Vector2i]
+			crew_agents[i] = ag
+	var sched_raw: Variant = data.get("crew_schedules", [])
+	if sched_raw is Array and (sched_raw as Array).size() == crew_schedules.size():
+		for i in range(crew_schedules.size()):
+			var row_raw: Variant = (sched_raw as Array)[i]
+			if row_raw is Array and (row_raw as Array).size() == (crew_schedules[i] as Array).size():
+				for s_i in range((crew_schedules[i] as Array).size()):
+					crew_schedules[i][s_i] = String((row_raw as Array)[s_i])
+
+	_field_dirty = true
+	_update_peak_heating_state()
+	_recompute_power_and_capacity()
+	_recompute_light_and_humidity()
+	_update_storage_spoil_telemetry()
+	_update_telemetry()
+	state_changed.emit()
+	return {"ok": true, "scenario_id": sid, "day": day, "target_days": target_days, "modifiers": active_modifiers.size(), "decided": decision_history.size()}
+
 
 
 # --- M1-6 Fresh Produce Shelf Life, Cold-Storage & Hot Meal Cooking ---
@@ -821,7 +1384,7 @@ func _step_food_spoilage(dt: float) -> void:
 			if amt <= 0:
 				continue
 			var shelf_days := maxf(float(lot.get("shelf_life_days", 3.0)), 0.5)
-			var decay := (dt / (shelf_days * day_sec)) * 100.0 * spoil_rate_mult
+			var decay := (dt / (shelf_days * day_sec)) * 100.0 * spoil_rate_mult * scenario_spoil_mult * get_modifier_mult("spoil_mult")
 			var nf := float(lot.get("freshness", 100.0)) - decay
 			if nf <= 0.0:
 				spoiled_total += amt
@@ -840,7 +1403,7 @@ func _step_food_spoilage(dt: float) -> void:
 	if hot_meals > 0:
 		var meal_shelf := maxf(float(food_rules.get("hot_meal_shelf_life_days", 3.5)), 1.0)
 		var meal_mult := 0.65 if power_efficiency >= 0.5 else 1.35
-		hot_meal_freshness = maxf(0.0, hot_meal_freshness - (dt / (meal_shelf * day_sec)) * 100.0 * meal_mult)
+		hot_meal_freshness = maxf(0.0, hot_meal_freshness - (dt / (meal_shelf * day_sec)) * 100.0 * meal_mult * scenario_spoil_mult * get_modifier_mult("spoil_mult"))
 		if hot_meal_freshness <= 0.0:
 			hot_meals = maxi(0, hot_meals - 1)
 			total_spoiled_food += 1
@@ -1185,7 +1748,9 @@ func step(delta: float) -> void:
 			if day <= target_days:
 				toast_message.emit("进入第 %d 天 · %s" % [day, String(get_current_slot().get("name", "清晨"))], false)
 
-	# 1B. Periodic hazard event cycle (M1-5) & night peak-heating synergy (M1-7)
+	# 1B. Ongoing decision modifiers (M2-3), decision events (M2-3), hazard cycle (M1-5) & night peak-heating synergy (M1-7)
+	_step_modifiers(dt)
+	_step_decisions(dt)
 	_step_events(dt)
 	_update_peak_heating_state()
 
@@ -1292,7 +1857,7 @@ func _step_module_maintenance(dt: float) -> void:
 				if event_state == "active" and current_event_id == "polar_storm":
 					stress = 1.50
 
-		var ev_wear := get_event_wear_mult()
+		var ev_wear := get_event_wear_mult() * scenario_wear_mult * get_modifier_mult("wear_mult")
 		var next_dur := maxf(0.0, grid.module_durability[i] - base_wear * stress * ev_wear * dt)
 		grid.module_durability[i] = next_dur
 		if next_dur <= 0.0 and grid.module_faulted[i] == 0:
@@ -1338,7 +1903,8 @@ func _recompute_power_and_capacity() -> void:
 		w_save += float(mod.get("water_save_ratio", 0.0))
 	if cold_storage_enabled:
 		use += float(food_rules.get("cold_storage_power_use", 2.0))
-	gen = maxf(6.0, gen + get_event_power_gen_delta())
+	use *= get_modifier_mult("power_use_mult")
+	gen = maxf(6.0, gen + get_event_power_gen_delta() + get_modifier_sum("power_gen_delta"))
 	use *= get_event_power_use_mult()
 	power_gen = gen
 	power_use = use
@@ -1601,6 +2167,7 @@ func _step_thermal(dt: float) -> void:
 					heat_out *= 0.88
 			if mid == "battery" and net_power < 0.0 and battery_charge > 0.1:
 				heat_out *= 1.7
+			heat_out *= get_modifier_mult("heat_output_mult")
 			var heat_rad := int(mod.get("heat_radius", 0))
 			if heat_out <= 0.0 or heat_rad <= 0:
 				continue
@@ -1665,6 +2232,7 @@ func _step_thermal(dt: float) -> void:
 			var touches_wall := bool(exp["touches_wall"])
 			var b_mult := float(exp["leak_mult"])
 			var leak := outdoor_leak_rate * night_mult + (wall_leak_rate * b_mult * night_mult * ev_leak_mult if touches_wall else 0.0)
+			leak *= scenario_wall_leak_mult * get_modifier_mult("leak_mult")
 			var after_leak := lerpf(diffused, outdoor, clampf(leak * dt, 0.0, 0.35))
 			total_loss += maxf(0.0, diffused - after_leak) / maxf(dt, 0.01)
 			grid.temperature[i] = clampf(after_leak, min_temp, max_temp)
@@ -1721,8 +2289,9 @@ func compute_crop_growth_factors(cell_idx: int) -> Dictionary:
 	var tend_bonus := float(crew_rules.get("farm_tend_bonus", 0.35))
 	var tend_factor := (1.0 + tend_bonus) if grid.planter_tended_timer[cell_idx] > 0.0 else 1.0
 
+	var total_factor := temp_factor * light_factor * hum_factor * co2_factor * water_factor * tend_factor * get_modifier_mult("growth_mult")
 	return {
-		"total": temp_factor * light_factor * hum_factor * co2_factor * water_factor * tend_factor,
+		"total": total_factor,
 		"temp": temp_factor,
 		"light": light_factor,
 		"humidity": hum_factor,
@@ -1765,7 +2334,7 @@ func _step_crops(dt: float) -> void:
 				grid.crop_frost_damage[i] = minf(1.0, grid.crop_frost_damage[i] + dt * 0.04)
 			continue
 		var crop_w_mult := float(crop.get("water_use_mult", 1.0))
-		var eff_w_rate := water_use_rate * crop_w_mult * (1.0 - water_save_ratio)
+		var eff_w_rate := water_use_rate * crop_w_mult * (1.0 - water_save_ratio) * get_modifier_mult("water_use_mult")
 		water = maxf(0.0, water - eff_w_rate * dt)
 		var grow_sec := maxf(float(crop.get("growth_days", 1.5)) * day_sec, 10.0)
 		var delta_prog := (dt / grow_sec) * float(factors["total"])
@@ -1930,7 +2499,7 @@ func _step_crew(dt: float) -> void:
 		if warmth < 30.0:
 			morale -= m_cold * dt
 		if hunger >= 50.0 and warmth >= 50.0 and not is_brownout:
-			morale += m_rec * dt
+			morale += m_rec * dt * get_modifier_mult("morale_recovery_mult")
 
 		warmth = clampf(warmth, 0.0, 100.0)
 		morale = clampf(morale, 0.0, 100.0)
@@ -2136,7 +2705,7 @@ func _step_crew(dt: float) -> void:
 							try_repair_module(desired_cell.x, desired_cell.y, true)
 							work_prog = 0.0
 					elif not grid.module_ids[ri].is_empty() and grid.fixed_flags[ri] == 0 and grid.module_durability[ri] < 99.0:
-						var add_dur := mod_repair_rate * spec_mult * morale_mult * dt
+						var add_dur := mod_repair_rate * spec_mult * morale_mult * get_modifier_mult("repair_rate_mult") * dt
 						grid.module_durability[ri] = minf(100.0, grid.module_durability[ri] + add_dur)
 						work_prog = clampf(grid.module_durability[ri] / 100.0, 0.0, 1.0)
 						if grid.module_durability[ri] >= 99.5:
@@ -2151,7 +2720,7 @@ func _step_crew(dt: float) -> void:
 						desired_cell = _pick_patrol_cell(r, idx_c, agent, dt)
 			elif active_duty == "comm":
 				if power_efficiency >= 0.45 and comm_repair_pct < 100.0:
-					comm_repair_pct = minf(100.0, comm_repair_pct + repair_rate * morale_mult * spec_mult * power_efficiency * dt)
+					comm_repair_pct = minf(100.0, comm_repair_pct + repair_rate * morale_mult * spec_mult * power_efficiency * get_modifier_mult("comm_rate_mult") * dt)
 					work_prog = clampf(comm_repair_pct / 100.0, 0.0, 1.0)
 				else:
 					detail = "电力不足暂停" if power_efficiency < 0.45 else "通讯已修复"
