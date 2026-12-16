@@ -18,8 +18,8 @@ func _initialize() -> void:
 	print("=== tundra-greenhouse headless self-check (M0+M1-1..7 full suite) ===")
 	var loader := ConfigLoader.new()
 	_assert(loader.load_all(), "ConfigLoader.load_all() succeeds")
-	_assert(loader.buildable_ids.size() == 6, "6 buildable modules loaded (got %d)" % loader.buildable_ids.size())
-	_assert(loader.crops.size() >= 6, "At least 6 crops loaded for M1-2 (got %d)" % loader.crops.size())
+	_assert(loader.buildable_ids.size() == 10, "10 buildable modules loaded for M2-2 (got %d)" % loader.buildable_ids.size())
+	_assert(loader.crops.size() >= 12, "At least 12 crops loaded for M2-1 (got %d)" % loader.crops.size())
 	_assert(loader.crew_defs.size() == 4, "4 crew defs loaded")
 	_assert(loader.event_order.size() >= 3, "At least 3 hazard events loaded for M1-5 (got %d)" % loader.event_order.size())
 
@@ -495,6 +495,133 @@ func _initialize() -> void:
 	for _pk in range(20):
 		sim.step(0.5)
 	_assert(sim.battery_charge < bat_peak_pre - 2.0 and sim.avg_indoor_temp > avg_t_eco + 0.8, "Heater-battery synergy discharges reserve during night peak and keeps greenhouse warmer (eco=%.1fC vs peak=%.1fC)" % [avg_t_eco, sim.avg_indoor_temp])
+
+	# 7G. M2-1: >=12 crops across 4 roles, every crop plantable/harvestable with distinct yields & effects
+	sim.reset()
+	_assert(loader.crops.size() >= 12, "M2-1 crops expanded to >=12 (got %d)" % loader.crops.size())
+	var role_counts := {"staple": 0, "root": 0, "fruit_veg": 0, "medicinal": 0}
+	var all_have_sprites := true
+	for cid_k in loader.crop_order:
+		var cdef: Dictionary = loader.get_crop(cid_k)
+		var role_k := String(cdef.get("category", ""))
+		if role_counts.has(role_k):
+			role_counts[role_k] = int(role_counts[role_k]) + 1
+		for sp_k in cdef.get("sprites", []):
+			if not ResourceLoader.exists(String(sp_k)):
+				all_have_sprites = false
+	_assert(int(role_counts["staple"]) >= 3 and int(role_counts["root"]) >= 3 and int(role_counts["fruit_veg"]) >= 4 and int(role_counts["medicinal"]) >= 3, "M2-1 covers staple/root/fruit_veg/medicinal roles (%s)" % str(role_counts))
+	_assert(all_have_sprites, "All crop sprites resolve to real bundled Kenney assets")
+	var planted_count := 0
+	var distinct_food := {}
+	var distinct_mat := {}
+	var fx_ok := true
+	for cid_k in loader.crop_order:
+		sim.reset()
+		sim.materials = 500
+		sim.set_planter_crop(10, 6, cid_k)
+		sim.grid.crop_progress[sim.grid.idx(10, 6)] = 1.0
+		var ag_k: Dictionary = sim.crew_agents[0]
+		ag_k["hunger"] = 20.0
+		ag_k["warmth"] = 20.0
+		ag_k["morale"] = 20.0
+		sim.crew_agents[0] = ag_k
+		var pre_f := sim.food
+		var pre_w := sim.water
+		var pre_hm := sim.hot_meals
+		var pre_mat := sim.materials
+		var h_k := sim.try_harvest(10, 6)
+		if bool(h_k.get("ok", false)):
+			planted_count += 1
+		var cdef2: Dictionary = loader.get_crop(cid_k)
+		if sim.food - pre_f != int(cdef2.get("yield_food", -1)) or sim.materials - pre_mat != int(cdef2.get("yield_materials", -1)):
+			fx_ok = false
+		distinct_food[int(cdef2.get("yield_food", 0))] = true
+		distinct_mat[int(cdef2.get("yield_materials", 0))] = true
+		if float(cdef2.get("water_bonus", 0.0)) > 0.0 and sim.water <= pre_w:
+			fx_ok = false
+		if int(cdef2.get("hot_meal_bonus", 0)) > 0 and sim.hot_meals != pre_hm + int(cdef2.get("hot_meal_bonus", 0)):
+			fx_ok = false
+		if float(cdef2.get("hunger_bonus", 0.0)) > 0.0 and float(sim.crew_agents[0]["hunger"]) <= 20.0:
+			fx_ok = false
+	_assert(planted_count == loader.crop_order.size(), "All %d crops can be planted and harvested (ok=%d)" % [loader.crop_order.size(), planted_count])
+	_assert(fx_ok and distinct_food.size() >= 4 and distinct_mat.size() >= 4, "Crops have differentiated yields/effects (food=%s, mat=%s)" % [str(distinct_food.keys()), str(distinct_mat.keys())])
+	sim.reset()
+	sim.materials = 500
+	sim.set_planter_crop(10, 6, "permafrost_beet")
+	var beet_def: Dictionary = loader.get_crop("permafrost_beet")
+	_assert(float(beet_def.get("min_temp", 99.0)) < 0.0, "Permafrost beet tolerates sub-zero (-1C) root zone")
+	var ag_w0: Dictionary = sim.crew_agents[0]
+	ag_w0["warmth"] = 40.0
+	ag_w0["hunger"] = 40.0
+	sim.crew_agents[0] = ag_w0
+	sim.grid.crop_progress[sim.grid.idx(10, 6)] = 1.0
+	sim.try_harvest(10, 6)
+	_assert(float(sim.crew_agents[0]["warmth"]) >= 44.0, "Permafrost beet harvest provides warmth bonus (+%.1f)" % (float(sim.crew_agents[0]["warmth"]) - 40.0))
+	sim.reset()
+	sim.set_planter_crop(10, 6, "glacier_kelp_moss")
+	var kelp_cell := -1
+	for ci_k in range(sim.grid.width * sim.grid.height):
+		if not sim.grid.module_ids[ci_k].is_empty() and sim.grid.fixed_flags[ci_k] == 0 and sim.grid.module_ids[ci_k] != "planter":
+			sim.grid.module_durability[ci_k] = 50.0
+			kelp_cell = ci_k
+			break
+	var pre_dur_k := 50.0
+	sim.grid.crop_progress[sim.grid.idx(10, 6)] = 1.0
+	var kres := sim.try_harvest(10, 6)
+	_assert(bool(kres.get("ok", false)) and float(kres.get("repair_gain", 0.0)) >= 18.0 and sim.grid.module_durability[kelp_cell] > pre_dur_k + 17.0, "Glacier kelp moss harvest repairs most worn module (+%.1f%%)" % float(kres.get("repair_gain", 0.0)))
+
+	# 7H. M2-2: >=10 buildable modules incl. water_recycler/co2_generator/heat_pump/thermal_wall with live simulation coupling
+	sim.reset()
+	_assert(loader.buildable_ids.size() >= 10, "M2-2 buildable modules >= 10 (got %d)" % loader.buildable_ids.size())
+	for nm_k in ["water_recycler", "co2_generator", "heat_pump", "thermal_wall"]:
+		_assert(loader.buildable_ids.has(nm_k), "M2-2 buildable list includes %s" % nm_k)
+	sim.materials = 500
+	var wr_ok := sim.try_build(13, 8, "water_recycler")
+	_assert(bool(wr_ok.get("ok", false)) and sim.water_save_ratio >= 0.24, "Water recycler builds and enables 25%% station water saving (ratio=%.2f)" % sim.water_save_ratio)
+	sim.water = 50.0
+	sim._step_humidity(1.0)
+	_assert(sim.water > 51.0 and sim.water_recovery_rate >= 1.2, "Water recycler recovers water over time (+%.2f/s)" % sim.water_recovery_rate)
+	sim.reset()
+	sim.materials = 500
+	sim.water = 100.0
+	var w_pre_base := sim.water
+	sim._step_crops(2.0)
+	var drain_base := w_pre_base - sim.water
+	sim.reset()
+	sim.materials = 500
+	sim.try_build(13, 8, "water_recycler")
+	sim.water = 100.0
+	var w_pre_save := sim.water
+	sim._step_crops(2.0)
+	var drain_save := w_pre_save - sim.water
+	_assert(drain_base > 0.0 and drain_save < drain_base * 0.85, "Water recycler cuts irrigation drain (%.2f -> %.2f)" % [drain_base, drain_save])
+	sim.reset()
+	sim.materials = 500
+	var co2_pre_site := sim.grid.co2_level[sim.grid.idx(14, 7)]
+	var cg_ok := sim.try_build(14, 7, "co2_generator")
+	for _cgi in range(6):
+		sim._step_co2(0.5)
+	var co2_post_site := sim.grid.co2_level[sim.grid.idx(14, 7)]
+	_assert(bool(cg_ok.get("ok", false)) and co2_post_site > co2_pre_site + 60.0, "CO2 generator enriches local CO2 (%.0f -> %.0f ppm)" % [co2_pre_site, co2_post_site])
+	sim.reset()
+	sim.materials = 500
+	var hp_ok := sim.try_build(14, 9, "heat_pump")
+	var hp_i := sim.grid.idx(14, 9)
+	sim.grid.temperature[hp_i] = 8.0
+	var hp_pre_w := sim.power_use
+	sim._step_thermal(1.0)
+	_assert(bool(hp_ok.get("ok", false)) and hp_pre_w >= 20.0 and sim.grid.temperature[hp_i] > 12.0, "Heat pump draws 5W and heats radius-3 zone efficiently (%.1fC -> %.1fC)" % [8.0, sim.grid.temperature[hp_i]])
+	sim.reset()
+	sim.materials = 500
+	var base_win_leak := float(sim.grid.get_boundary_exposure(7, 2)["leak_mult"])
+	var tw_ok := sim.try_build(8, 2, "thermal_wall")
+	var wall_ins := sim.grid.get_tile_insulation(sim.grid.idx(8, 2))
+	var shielded_leak := float(sim.grid.get_boundary_exposure(7, 2)["leak_mult"])
+	_assert(bool(tw_ok.get("ok", false)) and wall_ins >= 0.5, "Thermal wall builds with high insulation factor (%.2f)" % wall_ins)
+	_assert(shielded_leak < base_win_leak * 0.8 and bool(sim.grid.get_boundary_exposure(7, 2)["shielded"]), "Thermal wall next to window cuts neighbor boundary leak (%.2fx -> %.2fx)" % [base_win_leak, shielded_leak])
+	sim.trigger_module_fault(8, 2)
+	_assert(sim.grid.get_tile_insulation(sim.grid.idx(8, 2)) < wall_ins * 0.4, "Faulted thermal wall loses insulation until repaired")
+	sim.reset()
 
 	# 8. Queue Main scene for frame-1 HUD, Overlay, Pause Mask, Schedule Panel, Crew Collapse & SFX integration (M0-4 / M0-5 / M1-3 / M1-4)
 	var main_packed: PackedScene = load("res://scenes/main.tscn")

@@ -138,7 +138,14 @@ def main() -> int:
                 st_init = get_state(page)
                 assert_check(st_init.get("crew_alive") == 4, f"Initial crew alive == 4 (got {st_init.get('crew_alive')})", results)
                 assert_check(st_init.get("sfx_loaded") == 12, f"12 Kenney SFX streams loaded (got {st_init.get('sfx_loaded')})", results)
-                assert_check(int(st_init.get("crop_count", 0)) >= 6, f">=6 crops loaded (got {st_init.get('crop_count')})", results)
+                assert_check(int(st_init.get("crop_count", 0)) >= 12, f"M2-1 >=12 crops loaded (got {st_init.get('crop_count')})", results)
+                crop_ids = st_init.get("crop_ids", [])
+                required_crops = ["glacier_wheat", "permafrost_beet", "crystal_tomato", "glacier_kelp_moss"]
+                assert_check(all(c in crop_ids for c in required_crops), f"New M2-1 crops available (staple/root/fruit/medicinal: {required_crops})", results)
+                assert_check(int(st_init.get("module_count", 0)) >= 10, f"M2-2 >=10 buildable modules loaded (got {st_init.get('module_count')})", results)
+                mod_ids = st_init.get("buildable_modules", [])
+                required_mods = ["water_recycler", "co2_generator", "heat_pump", "thermal_wall"]
+                assert_check(all(m in mod_ids for m in required_mods), f"New M2-2 modules in build dock ({required_mods})", results)
                 assert_check(st_init.get("overlay") == "none", f"Initial overlay == none (got {st_init.get('overlay')})", results)
                 assert_check(len(st_init.get("crew_schedules", [])) == 4, f"4 crew shift schedules exposed (got {len(st_init.get('crew_schedules', []))})", results)
                 assert_check(int(st_init.get("fresh_lots_count", 0)) >= 2, f"Fresh food lots initialized (got {st_init.get('fresh_lots_count')})", results)
@@ -290,6 +297,32 @@ def main() -> int:
                 page.keyboard.press("Escape")
                 page.wait_for_timeout(200)
                 assert_check(get_state(page).get("tool") == "inspect", "Escape returns to inspect mode", results)
+
+                # 4B. M2-2 new module hotkeys (7/8/9/Q), build water recycler via UI and demolish it
+                page.keyboard.press("Digit7")
+                page.wait_for_timeout(200)
+                assert_check(get_state(page).get("tool") == "water_recycler", f"Digit7 selects water_recycler (got {get_state(page).get('tool')})", results)
+                mat_w0 = int(get_state(page).get("materials", 0))
+                page.mouse.move(in_x, in_y)
+                page.wait_for_timeout(200)
+                page.mouse.click(in_x, in_y)
+                page.wait_for_timeout(300)
+                st_wr = get_state(page)
+                assert_check(int(st_wr.get("materials", 0)) == mat_w0 - 38, f"Clicking (12,8) builds water_recycler and deducts 38 materials ({mat_w0} -> {st_wr.get('materials')})", results)
+                for key_name, tool_id in (("Digit8", "co2_generator"), ("Digit9", "heat_pump"), ("KeyQ", "thermal_wall")):
+                    page.keyboard.press(key_name)
+                    page.wait_for_timeout(180)
+                    assert_check(get_state(page).get("tool") == tool_id, f"{key_name} selects {tool_id} (got {get_state(page).get('tool')})", results)
+                page.keyboard.press("KeyX")
+                page.wait_for_timeout(200)
+                page.mouse.move(in_x, in_y)
+                page.wait_for_timeout(200)
+                page.mouse.click(in_x, in_y)
+                page.wait_for_timeout(300)
+                st_wr_demo = get_state(page)
+                assert_check(int(st_wr_demo.get("materials", 0)) == mat_w0 - 38 + 29, f"Demolishing water_recycler refunds 75% materials ({st_wr.get('materials')} -> {st_wr_demo.get('materials')})", results)
+                page.keyboard.press("Escape")
+                page.wait_for_timeout(200)
 
                 # 5. Per-tile planter crop switch (V), default crop cycle (C) & Mute toggle (M)
                 px, py = cell_to_screen(9, 5)  # starter planter

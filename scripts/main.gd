@@ -257,6 +257,22 @@ func _unhandled_input(event: InputEvent) -> void:
 				_select_tool("rest_pod")
 				sfx.play("select")
 				_publish_web_state()
+			KEY_7:
+				_select_tool("water_recycler")
+				sfx.play("select")
+				_publish_web_state()
+			KEY_8:
+				_select_tool("co2_generator")
+				sfx.play("select")
+				_publish_web_state()
+			KEY_9:
+				_select_tool("heat_pump")
+				sfx.play("select")
+				_publish_web_state()
+			KEY_Q:
+				_select_tool("thermal_wall")
+				sfx.play("select")
+				_publish_web_state()
 			KEY_X:
 				_select_tool("demolish")
 				sfx.play("select")
@@ -1078,10 +1094,10 @@ func _build_hud() -> void:
 	_ui_root.add_child(_bot_panel)
 
 	var bot_hbox := HBoxContainer.new()
-	bot_hbox.add_theme_constant_override("separation", 6)
+	bot_hbox.add_theme_constant_override("separation", 4)
 	_bot_panel.add_child(bot_hbox)
 
-	var inspect_btn := _make_tool_btn("inspect", "检视\n[Esc]", "res://assets/icons/ico_info.png", 82)
+	var inspect_btn := _make_tool_btn("inspect", "检视\n[Esc]", "res://assets/icons/ico_info.png", 68)
 	bot_hbox.add_child(inspect_btn)
 
 	for mid in config_loader.buildable_ids:
@@ -1089,19 +1105,24 @@ func _build_hud() -> void:
 		var hk := String(mod.get("hotkey", ""))
 		var cost := int(mod.get("cost", 0))
 		var p_use := int(round(float(mod.get("power_use", 0.0))))
-		var label_txt := "%s[%s]\n%d材·%dW" % [String(mod.get("name", mid)), hk, cost, p_use]
+		var card_txt := "%d材·%dW" % [cost, p_use]
+		if p_use <= 0:
+			card_txt = "%d材·0W" % cost
 		if float(mod.get("battery_cap", 0.0)) > 0.0:
-			label_txt = "%s[%s]\n%d材·+%dWh" % [String(mod.get("name", mid)), hk, cost, int(mod.get("battery_cap", 0))]
-		var btn := _make_tool_btn(mid, label_txt, String(mod.get("sprite", "")), 98)
+			card_txt = "%d材·+%dWh" % [cost, int(mod.get("battery_cap", 0))]
+		var label_txt := "%s[%s]\n%s" % [String(mod.get("short_name", mod.get("name", mid))), hk, card_txt]
+		var btn := _make_tool_btn(mid, label_txt, String(mod.get("sprite", "")), 80)
+		btn.add_theme_font_size_override("font_size", 11)
 		bot_hbox.add_child(btn)
 
-	var demo_btn := _make_tool_btn("demolish", "拆除[X]\n返还75%", "res://assets/icons/ico_trash.png", 84)
+	var demo_btn := _make_tool_btn("demolish", "拆除[X]\n返还75%", "res://assets/icons/ico_trash.png", 72)
+	demo_btn.add_theme_font_size_override("font_size", 11)
 	bot_hbox.add_child(demo_btn)
 
 	bot_hbox.add_child(VSeparator.new())
 
 	_btn_crop = Button.new()
-	_btn_crop.custom_minimum_size = Vector2(106, 56)
+	_btn_crop.custom_minimum_size = Vector2(92, 56)
 	_style_button(_btn_crop, Color(0.42, 0.94, 0.58, 0.9))
 	_btn_crop.pressed.connect(func():
 		var cid := sim.cycle_selected_crop()
@@ -1152,7 +1173,7 @@ func _build_hud() -> void:
 		_publish_web_state()
 	, 54)
 	for sb_btn in [_btn_pause, _btn_1x, _btn_2x]:
-		sb_btn.custom_minimum_size = Vector2(54, 34)
+		sb_btn.custom_minimum_size = Vector2(44, 34)
 		spd_row.add_child(sb_btn)
 	spd_vbox.add_child(spd_row)
 	bot_hbox.add_child(spd_vbox)
@@ -1682,7 +1703,10 @@ func compute_hover_info(cell: Vector2i, tool_id: String) -> Dictionary:
 			scol = Color(0.54, 0.84, 1.0)
 		else:
 			var tend_tag := " · 照料+35%" if bool(info.get("tended", false)) else ""
-			istatus = "作物 %s 生长中 %d%%%s" % [String(info["crop_name"]), pct, tend_tag]
+			var tag := String(info.get("crop_effect_tag", ""))
+			var cat := String(info.get("crop_category", ""))
+			var kind_txt := ("%s · %s · " % [cat, tag]) if not tag.is_empty() else ""
+			istatus = "%s作物 %s 生长中 %d%%%s" % [kind_txt, String(info["crop_name"]), pct, tend_tag]
 			scol = Color(0.50, 0.94, 0.64)
 	return {"visible": true, "blocked": false, "reason": "", "title": ititle, "body": ibody, "status": istatus, "status_col": scol}
 
@@ -1709,7 +1733,7 @@ func _refresh_hover_card() -> void:
 			scol = Color(1.0, 0.78, 0.36)
 		elif _hovered_dock_id == "crop_selector":
 			var crop := config_loader.get_crop(sim.selected_crop_id)
-			title = "默认作物：%s [C 切换 · 共%d种]" % [String(crop.get("name", sim.selected_crop_id)), config_loader.crop_order.size()]
+			title = "默认作物：%s（%s）[C 切换 · 共%d种]" % [String(crop.get("name", sim.selected_crop_id)), String(crop.get("category_label", "作物")), config_loader.crop_order.size()]
 			body = "温 %.0f~%.0f℃（底%.0f℃）｜ 光≥%.0f%% ｜ 湿 %.0f~%.0f%%\nCO2 ≥%.0f ｜ 周期 %.1f天 ｜ 产 %d粮+%d材" % [
 				float(crop.get("ideal_min", 12.0)),
 				float(crop.get("ideal_max", 24.0)),
@@ -1722,7 +1746,7 @@ func _refresh_hover_card() -> void:
 				int(crop.get("yield_food", 6)),
 				int(crop.get("yield_materials", 4)),
 			]
-			status = String(crop.get("desc", ""))
+			status = "%s · %s" % [String(crop.get("effect_tag", "")), String(crop.get("desc", ""))]
 			scol = Color(0.55, 0.96, 0.66)
 		else:
 			var mod := config_loader.get_module(_hovered_dock_id)
@@ -1747,6 +1771,18 @@ func _refresh_hover_card() -> void:
 					spec_parts.append("光照 +%.0f%%（半径%d）" % [l_out, l_rad])
 				if hum != 0:
 					spec_parts.append("湿度 %+d%%" % hum)
+				var co2_d := float(mod.get("co2_delta", 0.0))
+				if co2_d != 0.0 and int(mod.get("co2_radius", 0)) > 0:
+					spec_parts.append("CO2 %+dppm（半径%d）" % [int(round(co2_d)), int(mod.get("co2_radius", 0))])
+				var w_rec := float(mod.get("water_recover_per_sec", 0.0))
+				if w_rec > 0.0:
+					spec_parts.append("回水 +%.2f/秒" % w_rec)
+				var w_save := float(mod.get("water_save_ratio", 0.0))
+				if w_save > 0.0:
+					spec_parts.append("全站节水 %d%%" % int(round(w_save * 100.0)))
+				var ins_f := float(mod.get("insulation_factor", 0.0))
+				if ins_f > 0.0:
+					spec_parts.append("阻热 %d%%" % int(round(ins_f * 100.0)))
 				if m_cost > 0:
 					spec_parts.append("维护 %d材" % m_cost)
 				title = "%s [%s] · 成本 %d 建材" % [String(mod.get("name", _hovered_dock_id)), String(mod.get("hotkey", "")), cost]
@@ -2185,6 +2221,9 @@ func get_hud_state() -> Dictionary:
 		"avg_humidity": snappedf(sim.avg_indoor_humidity, 0.1) if sim else 0.0,
 		"avg_co2": snappedf(sim.avg_indoor_co2, 0.1) if sim else 0.0,
 		"crop_count": config_loader.crop_order.size() if config_loader else 0,
+		"crop_ids": config_loader.crop_order.duplicate() if config_loader else [],
+		"module_count": config_loader.buildable_ids.size() if config_loader else 0,
+		"buildable_modules": config_loader.buildable_ids.duplicate() if config_loader else [],
 		"selected_planter_crop": sel_crop,
 		"selected_module_durability": sel_dur,
 		"selected_module_faulted": sel_fault,
