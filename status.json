@@ -4,16 +4,16 @@
   "lane": "C",
   "tech": "Godot 4.7.2 + GDScript（2D / gl_compatibility / Web nothreads 导出）",
   "size": "XL",
-  "phase": "M3",
-  "milestone": "完成 M2 收口：M2-5（data/tech.json 4 分支×3 级 12 项科技树——能源/农艺/环控/通讯，消耗研究点与工时解锁并实时生效于储能上限/发电/耗电/生长/耗水/收获/热损/制热/磨损/研究/工时/通讯维修效率，Y 面板+状态条按钮+1-4 分支快捷解锁，存读档往返）与 M2-6（运营统计与趋势——累计发电/耗电、粮食产出/消耗含腐败、收获、故障/维修/烹餐，每 1 秒采样 48 点趋势图+每日历史，P 面板+状态条按钮，存读档往返）",
+  "phase": "M4",
+  "milestone": "M3 全部收口：M3-1 队员特质与士气机制；M3-2 四条跨日因果事件链；M3-3 15 项成就与 user:// 持久化；M3-4 user:// 存档 v2（Z 存/F9 读、日末自动存档、SHA-256 校验、版本/损坏拒绝、刷新恢复）；M3-5 标准/严寒/无尽挑战模式与逐日压力曲线；M3-6 30/45/60 天平衡批量回归 22/22 0 死锁（调优磨损/耗水/供热/反应堆 54W 与取暖寻址）",
   "repo": "3shisan3/tundra-greenhouse",
   "url": "https://3shisan3.github.io/tundra-greenhouse/",
   "artifact": "docs/index.html",
   "deploy_status": "ok",
-  "next_step": "进入 M3-1（队员特质与士气机制：4 名队员正负特质与专长，士气影响作业效率并触发崩溃/鼓舞状态）",
+  "next_step": "进入 M4-1（完整音效与混音系统：覆盖建造/收获/做饭/故障/风暴/胜利/失败音效与主音量/静音持久化）",
   "blocked": false,
   "blocked_reason": "",
-  "shifts": 7,
+  "shifts": 8,
   "started_at": "2026-12-14T03:21:25+08:00",
-  "updated_at": "2026-12-17T18:31:32+08:00"
+  "updated_at": "2026-12-18T03:59:16+08:00"
 }
