@@ -52,6 +52,21 @@ class StatsChart extends Control:
 var config_loader: ConfigLoader
 var sim: GreenhouseSimulation
 var sfx: SfxPlayer
+var _save_manager: SaveManager
+var _achievement_manager: AchievementManager
+var _achievement_popup: PanelContainer
+var _achievement_popup_icon: TextureRect
+var _achievement_popup_title: Label
+var _achievement_popup_desc: Label
+var _achievement_popup_queue: Array = []
+var _achievement_popup_timer: float = 0.0
+var _achievement_popup_id: String = ""
+var _achievement_popup_name: String = ""
+var _achievement_check_timer: float = 0.0
+var _save_meta_cache: Dictionary = {"exists": false, "valid": false, "reason": ""}
+var _save_loaded_on_start: bool = false
+var _last_save_ok: bool = false
+var _last_save_message: String = ""
 
 var _panning: bool = false
 var _pan_last_mouse: Vector2 = Vector2.ZERO
@@ -83,6 +98,8 @@ var _btn_light: Button
 var _btn_hum: Button
 var _btn_co2: Button
 var _btn_mute: Button
+var _btn_save: Button
+var _btn_load: Button
 var _btn_crop: Button
 var _tool_buttons: Dictionary = {}
 
@@ -124,6 +141,7 @@ var _stats_history_label: Label
 var _stats_chart: StatsChart
 var _scenario_panel: PanelContainer
 var _scenario_buttons: Array[Button] = []
+var _difficulty_buttons: Array[Button] = []
 var _decision_panel: PanelContainer
 var _decision_title: Label
 var _decision_desc: Label
@@ -167,11 +185,35 @@ func _ready() -> void:
 
 	sim = GreenhouseSimulation.new()
 	sim.setup(config_loader)
+	_save_manager = SaveManager.new()
+	_achievement_manager = AchievementManager.new()
+	_achievement_manager.setup(config_loader)
+	_achievement_manager.achievement_unlocked.connect(_on_achievement_unlocked)
+	var query_has_scenario := false
 	if OS.has_feature("web"):
 		var qv: Variant = JavaScriptBridge.eval("(new URLSearchParams(window.location.search)).get('scenario') || ''", true)
 		if typeof(qv) == TYPE_STRING and not String(qv).is_empty() and config_loader.scenarios.has(String(qv)):
+			query_has_scenario = true
 			sim.set_scenario(String(qv))
+		var qm: Variant = JavaScriptBridge.eval("(new URLSearchParams(window.location.search)).get('mode') || ''", true)
+		if typeof(qm) == TYPE_STRING and not String(qm).is_empty() and config_loader.difficulty_modes.has(String(qm)):
+			query_has_scenario = true
+			sim.set_difficulty_mode(String(qm))
+	if not query_has_scenario:
+		var startup_load := _save_manager.load_game(sim)
+		_save_loaded_on_start = bool(startup_load.get("ok", false))
+		if _save_loaded_on_start:
+			_last_save_ok = true
+			var startup_kind := "日末自动" if String(startup_load.get("kind", "manual")) == "auto" else "手动"
+			_last_save_message = "已恢复上次进度：第 %d 天（%s存档）" % [sim.day, startup_kind]
+		elif _save_manager.has_save():
+			var bad_meta := _save_manager.peek_meta()
+			if not bool(bad_meta.get("valid", false)):
+				_last_save_ok = false
+				_last_save_message = "存档已损坏已忽略：%s" % String(bad_meta.get("reason", ""))
+	_refresh_save_meta()
 	sim.state_changed.connect(_on_sim_state_changed)
+	sim.crew_morale_changed.connect(_on_crew_morale_changed)
 	sim.harvest_happened.connect(_on_harvest_sfx)
 	sim.day_changed.connect(_on_day_sfx)
 	sim.module_faulted.connect(_on_module_faulted_sfx)
@@ -194,6 +236,8 @@ func _ready() -> void:
 	_build_hud()
 	_select_tool("inspect")
 	_refresh_hud()
+	if not _last_save_message.is_empty():
+		_show_toast(_last_save_message, not _last_save_ok)
 	_publish_web_state()
 
 
@@ -217,6 +261,59 @@ func _process(delta: float) -> void:
 		_toast_timer -= delta
 		if _toast_timer <= 0.0 and _toast_panel != null:
 			_toast_panel.visible = false
+	_achievement_check_timer += delta
+	if _achievement_check_timer >= 0.5:
+		_achievement_check_timer = 0.0
+		_check_achievements()
+	if _achievement_popup_timer > 0.0:
+		_achievement_popup_timer -= delta
+		if _achievement_popup_timer <= 0.0:
+			_advance_achievement_popup()
+
+
+func _check_achievements() -> Array[Dictionary]:
+	if _achievement_manager == null or sim == null:
+		var empty: Array[Dictionary] = []
+		return empty
+	var newly := _achievement_manager.evaluate(sim)
+	if newly.size() > 0:
+		_refresh_hud()
+		_publish_web_state()
+	return newly
+
+
+func _on_achievement_unlocked(id: String, name: String, desc: String) -> void:
+	_achievement_popup_queue.append({"id": id, "name": name, "desc": desc})
+	if _achievement_popup_timer <= 0.0:
+		_advance_achievement_popup()
+
+
+func _advance_achievement_popup() -> void:
+	if _achievement_popup == null:
+		return
+	if _achievement_popup_queue.is_empty():
+		_achievement_popup_timer = 0.0
+		_achievement_popup_id = ""
+		_achievement_popup_name = ""
+		_achievement_popup.visible = false
+		_publish_web_state()
+		return
+	var item: Dictionary = _achievement_popup_queue.pop_front()
+	_achievement_popup_id = String(item.get("id", ""))
+	_achievement_popup_name = String(item.get("name", ""))
+	_achievement_popup_title.text = "成就达成 · %s" % _achievement_popup_name
+	_achievement_popup_desc.text = String(item.get("desc", ""))
+	if _achievement_popup_icon != null and _achievement_manager != null:
+		var def: Dictionary = _achievement_manager.defs_by_id.get(_achievement_popup_id, {})
+		var ic_path := String(def.get("icon", ""))
+		if not ic_path.is_empty() and ResourceLoader.exists(ic_path):
+			_achievement_popup_icon.texture = load(ic_path)
+	_achievement_popup.visible = true
+	_achievement_popup_timer = 3.2
+	if sfx != null:
+		sfx.play("harvest")
+	_refresh_hud()
+	_publish_web_state()
 
 
 func _handle_camera_keys(delta: float) -> void:
@@ -330,6 +427,17 @@ func _unhandled_input(event: InputEvent) -> void:
 				sc_pick = 2
 			if sc_pick >= 0:
 				_select_scenario_by_index(sc_pick)
+				get_viewport().set_input_as_handled()
+				return
+			var dm_pick := -1
+			if ke.keycode == KEY_4 or ke.keycode == KEY_KP_4:
+				dm_pick = 0
+			elif ke.keycode == KEY_5 or ke.keycode == KEY_KP_5:
+				dm_pick = 1
+			elif ke.keycode == KEY_6 or ke.keycode == KEY_KP_6:
+				dm_pick = 2
+			if dm_pick >= 0:
+				_select_difficulty_by_index(dm_pick)
 				get_viewport().set_input_as_handled()
 				return
 			if ke.keycode != KEY_N and ke.keycode != KEY_ESCAPE:
@@ -446,10 +554,16 @@ func _unhandled_input(event: InputEvent) -> void:
 				sfx.play("click")
 				_refresh_hud()
 				_publish_web_state()
+			KEY_Z:
+				manual_save()
+				get_viewport().set_input_as_handled()
+			KEY_F9:
+				manual_load()
+				get_viewport().set_input_as_handled()
 			KEY_M:
 				_toggle_mute()
 			KEY_R:
-				sim.reset()
+				_reset_run()
 				_show_toast("温室站已重置至第 1 天", false)
 				sfx.play("click")
 				_refresh_hud()
@@ -632,8 +746,21 @@ func _on_harvest_sfx(_cell: Vector2i, _crop_name: String, _food_gain: int, _mat_
 	sfx.play("harvest")
 
 
-func _on_day_sfx(_new_day: int) -> void:
+func _on_crew_morale_changed(_idx: int, _name: String, new_state: String) -> void:
+	if new_state == "breakdown":
+		sfx.play("error")
+	elif new_state == "encouraged":
+		sfx.play("harvest")
+	else:
+		sfx.play("click")
+	_refresh_hud()
+
+
+func _on_day_sfx(new_day: int) -> void:
 	sfx.play("day")
+	_auto_save_day_end(new_day)
+	if not _last_save_message.is_empty():
+		_show_toast(_last_save_message, not _last_save_ok)
 
 
 func _on_module_faulted_sfx(_cell: Vector2i, _module_name: String, _fault_label: String) -> void:
@@ -751,6 +878,9 @@ func select_scenario(scenario_id: String) -> bool:
 	if not ok:
 		sfx.play("error")
 		return false
+	if _save_manager != null:
+		_save_manager.clear_save()
+		_refresh_save_meta()
 	view.selected_cell = Vector2i(-1, -1)
 	view.hover_cell = Vector2i(-1, -1)
 	_select_tool("inspect")
@@ -760,6 +890,36 @@ func select_scenario(scenario_id: String) -> bool:
 		_scenario_panel.visible = false
 	if _schedule_panel != null:
 		_schedule_panel.visible = false
+	_decision_modal_id = ""
+	sfx.play("click")
+	_refresh_scenario_panel()
+	_refresh_hud()
+	_publish_web_state()
+	return true
+
+
+func _select_difficulty_by_index(idx: int) -> void:
+	if idx < 0 or idx >= config_loader.difficulty_order.size():
+		return
+	select_difficulty_mode(config_loader.difficulty_order[idx])
+
+
+func select_difficulty_mode(mode_id: String) -> bool:
+	if not config_loader.difficulty_modes.has(mode_id):
+		sfx.play("error")
+		return false
+	var ok := sim.set_difficulty_mode(mode_id)
+	if not ok:
+		sfx.play("error")
+		return false
+	if _save_manager != null:
+		_save_manager.clear_save()
+		_refresh_save_meta()
+	view.selected_cell = Vector2i(-1, -1)
+	view.hover_cell = Vector2i(-1, -1)
+	_select_tool("inspect")
+	_center_camera()
+	_clamp_camera()
 	_decision_modal_id = ""
 	sfx.play("click")
 	_refresh_scenario_panel()
@@ -792,6 +952,18 @@ func _refresh_scenario_panel() -> void:
 			String(sc.get("desc", ""))
 		]
 		btn.disabled = false
+	for i in range(_difficulty_buttons.size()):
+		if i >= config_loader.difficulty_order.size():
+			continue
+		var did := config_loader.difficulty_order[i]
+		var dm := config_loader.get_difficulty_mode(did)
+		var dm_active := (did == sim.difficulty_mode)
+		var dm_mark := "▶ " if dm_active else "  "
+		var dm_limit := "无尽" if bool(dm.get("endless", false)) else "有期限"
+		_difficulty_buttons[i].text = "%s[%d] %s · %s
+%s" % [
+			dm_mark, i + 4, String(dm.get("name", did)), dm_limit, String(dm.get("desc", ""))
+		]
 
 
 func _on_outcome_changed(outcome: String, reason: String) -> void:
@@ -830,6 +1002,79 @@ func _show_toast(text: String, is_error: bool) -> void:
 	_toast_panel.add_theme_stylebox_override("panel", sb)
 	_toast_panel.visible = true
 	_toast_timer = 2.6
+
+
+func _refresh_save_meta() -> void:
+	if _save_manager == null:
+		_save_meta_cache = {"exists": false, "valid": false, "reason": ""}
+		return
+	_save_meta_cache = _save_manager.peek_meta()
+
+
+func _reset_run() -> void:
+	if _save_manager != null:
+		_save_manager.clear_save()
+		_refresh_save_meta()
+	sim.reset()
+
+
+func manual_save() -> Dictionary:
+	if _save_manager == null:
+		return {"ok": false, "reason": "存档管理器未就绪"}
+	var res := _save_manager.save_game(sim, "manual")
+	_refresh_save_meta()
+	_last_save_ok = bool(res.get("ok", false))
+	if _last_save_ok:
+		_last_save_message = "手动存档完成：第 %d 天" % sim.day
+	else:
+		_last_save_message = "存档失败：%s" % String(res.get("reason", ""))
+	_show_toast(_last_save_message, not _last_save_ok)
+	if sfx != null:
+		sfx.play("click" if _last_save_ok else "error")
+	_refresh_hud()
+	_publish_web_state()
+	return res
+
+
+func manual_load() -> Dictionary:
+	if _save_manager == null:
+		return {"ok": false, "reason": "存档管理器未就绪"}
+	var res := _save_manager.load_game(sim)
+	_refresh_save_meta()
+	_last_save_ok = bool(res.get("ok", false))
+	if _last_save_ok:
+		var kind_lbl := "日末自动" if String(res.get("kind", "manual")) == "auto" else "手动"
+		_last_save_message = "已读档：第 %d 天（%s存档）" % [sim.day, kind_lbl]
+		view.selected_cell = Vector2i(-1, -1)
+		view.hover_cell = Vector2i(-1, -1)
+		_select_tool("inspect")
+		_center_camera()
+		_clamp_camera()
+		_decision_modal_id = ""
+		if sfx != null:
+			sfx.play("click")
+		_refresh_scenario_panel()
+		_show_toast(_last_save_message, false)
+		_refresh_hud()
+	else:
+		_last_save_message = "读档失败：%s" % String(res.get("reason", ""))
+		if sfx != null:
+			sfx.play("error")
+		_show_toast(_last_save_message, true)
+	_publish_web_state()
+	return res
+
+
+func _auto_save_day_end(new_day: int) -> void:
+	if _save_manager == null or sim == null or sim.game_outcome != "playing":
+		return
+	var res := _save_manager.save_game(sim, "auto")
+	_refresh_save_meta()
+	_last_save_ok = bool(res.get("ok", false))
+	if _last_save_ok:
+		_last_save_message = "第 %d 天日末自动存档完成" % new_day
+	else:
+		_last_save_message = "自动存档失败：%s" % String(res.get("reason", ""))
 
 
 func _make_panel_style(bg: Color, border: Color, radius: int = 8, pad_h: int = 10, pad_v: int = 6) -> StyleBoxFlat:
@@ -980,14 +1225,18 @@ func _build_hud() -> void:
 	_btn_hum.tooltip_text = "切换空气湿度层（快捷键 U）"
 	_btn_co2.tooltip_text = "切换二氧化碳浓度层（快捷键 O）"
 	_btn_mute = _make_action_btn("音效", "res://assets/icons/ico_audio_on.png", false, func(): _toggle_mute(), 60)
+	_btn_save = _make_action_btn("存", "", false, func(): manual_save(), 30)
+	_btn_save.tooltip_text = "手动存档到 user://（快捷键 Z）"
+	_btn_load = _make_action_btn("读", "", false, func(): manual_load(), 30)
+	_btn_load.tooltip_text = "读取存档（快捷键 F9）"
 	var btn_reset := _make_action_btn("重置", "res://assets/icons/ico_return.png", false, func():
-		sim.reset()
+		_reset_run()
 		_show_toast("温室站已重置至第 1 天", false)
 		sfx.play("click")
 		_refresh_hud()
 		_publish_web_state()
 	, 60)
-	for b in [_btn_schedule, _btn_heat, _btn_light, _btn_hum, _btn_co2, _btn_mute, btn_reset]:
+	for b in [_btn_schedule, _btn_heat, _btn_light, _btn_hum, _btn_co2, _btn_mute, _btn_save, _btn_load, btn_reset]:
 		top_hbox.add_child(b)
 
 	# --- 2. RIGHT SIDE STACK (INSPECTOR + COLLAPSIBLE CREW PANEL) ---
@@ -1290,7 +1539,7 @@ func _build_hud() -> void:
 		_publish_web_state()
 	, 88)
 	var btn_p_reset := _make_action_btn("重置", "res://assets/icons/ico_return.png", false, func():
-		sim.reset()
+		_reset_run()
 		sfx.play("click")
 		_refresh_hud()
 		_publish_web_state()
@@ -1340,7 +1589,7 @@ func _build_hud() -> void:
 	restart_btn.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	_style_button(restart_btn, Color(0.45, 0.95, 0.65, 1.0))
 	restart_btn.pressed.connect(func():
-		sim.reset()
+		_reset_run()
 		sfx.play("click")
 		_refresh_hud()
 		_publish_web_state()
@@ -1365,6 +1614,51 @@ func _build_hud() -> void:
 	_toast_label.add_theme_font_size_override("font_size", 13)
 	_toast_label.add_theme_color_override("font_color", Color(0.98, 0.99, 1.0))
 	_toast_panel.add_child(_toast_label)
+
+	# --- 6B. ACHIEVEMENT UNLOCK POPUP (M3-3) ---
+	_achievement_popup = PanelContainer.new()
+	_achievement_popup.anchor_left = 0.5
+	_achievement_popup.anchor_right = 0.5
+	_achievement_popup.anchor_top = 1.0
+	_achievement_popup.anchor_bottom = 1.0
+	_achievement_popup.offset_left = -230
+	_achievement_popup.offset_right = 230
+	_achievement_popup.offset_top = -138
+	_achievement_popup.offset_bottom = -94
+	_achievement_popup.z_index = 70
+	_achievement_popup.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_achievement_popup.add_theme_stylebox_override("panel", _make_panel_style(Color(0.14, 0.12, 0.05, 0.96), Color(0.98, 0.84, 0.36, 0.95), 9, 12, 6))
+	_achievement_popup.visible = false
+	_ui_root.add_child(_achievement_popup)
+
+	var ach_hbox := HBoxContainer.new()
+	ach_hbox.add_theme_constant_override("separation", 8)
+	ach_hbox.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_achievement_popup.add_child(ach_hbox)
+
+	_achievement_popup_icon = _make_icon_rect("res://assets/icons/ico_check.png", 26, Color(1.0, 0.90, 0.48))
+	_achievement_popup_icon.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	ach_hbox.add_child(_achievement_popup_icon)
+
+	var ach_vbox := VBoxContainer.new()
+	ach_vbox.add_theme_constant_override("separation", 1)
+	ach_vbox.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	ach_vbox.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	ach_hbox.add_child(ach_vbox)
+
+	_achievement_popup_title = Label.new()
+	_achievement_popup_title.text = "成就达成"
+	_achievement_popup_title.add_theme_font_size_override("font_size", 14)
+	_achievement_popup_title.add_theme_color_override("font_color", Color(1.0, 0.90, 0.48))
+	_achievement_popup_title.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	ach_vbox.add_child(_achievement_popup_title)
+
+	_achievement_popup_desc = Label.new()
+	_achievement_popup_desc.text = ""
+	_achievement_popup_desc.add_theme_font_size_override("font_size", 11)
+	_achievement_popup_desc.add_theme_color_override("font_color", Color(0.92, 0.94, 0.98))
+	_achievement_popup_desc.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	ach_vbox.add_child(_achievement_popup_desc)
 
 	# --- 7. BOTTOM BUILD & SPEED DOCK ---
 	_bot_panel = PanelContainer.new()
@@ -1675,8 +1969,8 @@ func _build_scenario_panel() -> void:
 	_scenario_panel.anchor_bottom = 0.5
 	_scenario_panel.offset_left = -410
 	_scenario_panel.offset_right = 410
-	_scenario_panel.offset_top = -225
-	_scenario_panel.offset_bottom = 225
+	_scenario_panel.offset_top = -272
+	_scenario_panel.offset_bottom = 272
 	_scenario_panel.z_index = 60
 	_scenario_panel.add_theme_stylebox_override("panel", _make_panel_style(Color(0.06, 0.12, 0.20, 0.97), Color(0.42, 0.82, 0.98, 0.92), 10, 16, 12))
 	_scenario_panel.visible = false
@@ -1694,7 +1988,7 @@ func _build_scenario_panel() -> void:
 	vbox.add_child(title)
 
 	var sub := Label.new()
-	sub.text = "切换场景将重置当前对局进度；可按 1/2/3 快速选择，Esc 关闭。"
+	sub.text = "1/2/3 选场景，4/5/6 选挑战模式；切换场景或模式均会重置对局进度，Esc 关闭。"
 	sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	sub.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	sub.add_theme_font_size_override("font_size", 12)
@@ -1714,6 +2008,31 @@ func _build_scenario_panel() -> void:
 		btn.pressed.connect(func(): select_scenario(selected_id))
 		vbox.add_child(btn)
 		_scenario_buttons.append(btn)
+
+	var diff_title := Label.new()
+	diff_title.text = "挑战模式与压力曲线（按 4/5/6 或点击，切换将重置对局）"
+	diff_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	diff_title.add_theme_font_size_override("font_size", 13)
+	diff_title.add_theme_color_override("font_color", Color(0.68, 0.92, 1.0))
+	vbox.add_child(diff_title)
+
+	var diff_row := HBoxContainer.new()
+	diff_row.add_theme_constant_override("separation", 8)
+	diff_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	vbox.add_child(diff_row)
+	_difficulty_buttons.clear()
+	for i in range(config_loader.difficulty_order.size()):
+		var did := config_loader.difficulty_order[i]
+		var dbtn := Button.new()
+		dbtn.custom_minimum_size = Vector2(240, 62)
+		dbtn.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		dbtn.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		_style_button(dbtn, Color(0.98, 0.72, 0.36, 0.95), 10, 8)
+		dbtn.add_theme_font_size_override("font_size", 11)
+		var sel_did := did
+		dbtn.pressed.connect(func(): select_difficulty_mode(sel_did))
+		diff_row.add_child(dbtn)
+		_difficulty_buttons.append(dbtn)
 
 	var close_row := HBoxContainer.new()
 	close_row.alignment = BoxContainer.ALIGNMENT_CENTER
@@ -1994,18 +2313,43 @@ func _build_stats_panel() -> void:
 	close_row.add_child(close_btn)
 
 
+func _count_chains_done() -> int:
+	if sim == null or sim.chain_states.is_empty():
+		return 0
+	var n := 0
+	for cid in config_loader.chain_order:
+		var cs: Dictionary = sim.chain_states.get(cid, {})
+		if String(cs.get("status", "")) == "done":
+			n += 1
+	return n
+
+
+func _last_chain_ending() -> String:
+	if sim == null or sim.chain_history.is_empty():
+		return ""
+	var last: Variant = sim.chain_history[sim.chain_history.size() - 1]
+	if last is Dictionary:
+		return String((last as Dictionary).get("ending", ""))
+	return ""
+
+
 func _refresh_stats_panel() -> void:
 	if _stats_panel == null:
 		return
 	if _btn_stats != null:
 		_btn_stats.button_pressed = _stats_panel.visible
 	var ss := sim.get_stats_summary()
-	_stats_summary_label.text = "累计发电 %.1f · 累计耗电 %.1f ｜ 粮食产出 %d · 消耗 %d（其中腐败 %d）｜ 收获 %d 次（口粮 %d）｜ 故障 %d · 维修 %d ｜ 烹餐 %d ｜ 采样 %d" % [
+	var ach_u := _achievement_manager.get_unlocked_count() if _achievement_manager != null else 0
+	var ach_t := _achievement_manager.defs.size() if _achievement_manager != null else 0
+	var chain_done := _count_chains_done()
+	var chain_t := config_loader.chain_order.size() if config_loader != null else 0
+	_stats_summary_label.text = "累计发电 %.1f · 累计耗电 %.1f ｜ 粮食产出 %d · 消耗 %d（其中腐败 %d）｜ 收获 %d 次（口粮 %d）｜ 故障 %d · 维修 %d ｜ 烹餐 %d ｜ 采样 %d ｜ 成就 %d/%d ｜ 事件链 %d/%d" % [
 		float(ss.get("total_power_generated", 0.0)), float(ss.get("total_power_used", 0.0)),
 		int(ss.get("total_food_produced", 0)), int(ss.get("total_food_consumed", 0)), int(ss.get("total_spoiled", 0)),
 		int(ss.get("total_harvested", 0)), int(ss.get("total_harvest_food", 0)),
 		int(ss.get("total_faults", 0)), int(ss.get("total_repairs", 0)),
 		int(ss.get("total_cooked", 0)), int(ss.get("sample_count", 0)),
+		ach_u, ach_t, chain_done, chain_t,
 	]
 	var hist: Array = ss.get("history", [])
 	var lines: Array[String] = []
@@ -2030,7 +2374,7 @@ func _refresh_stats_panel() -> void:
 func _build_crew_card(crew_idx: int, cdef: Dictionary) -> Dictionary:
 	var btn := Button.new()
 	btn.focus_mode = Control.FOCUS_NONE
-	btn.custom_minimum_size = Vector2(236, 68)
+	btn.custom_minimum_size = Vector2(236, 74)
 	btn.add_theme_stylebox_override("normal", _make_panel_style(Color(0.08, 0.14, 0.22, 0.85), Color(0.24, 0.42, 0.58, 0.55), 6, 6, 4))
 	btn.add_theme_stylebox_override("hover", _make_panel_style(Color(0.12, 0.20, 0.30, 0.95), Color(0.46, 0.82, 0.98, 0.88), 6, 6, 4))
 	btn.add_theme_stylebox_override("pressed", _make_panel_style(Color(0.14, 0.26, 0.38, 0.95), Color(0.98, 0.86, 0.36, 0.95), 6, 6, 4))
@@ -2075,6 +2419,14 @@ func _build_crew_card(crew_idx: int, cdef: Dictionary) -> Dictionary:
 	detail_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	outer.add_child(detail_lbl)
 
+	var trait_lbl := Label.new()
+	trait_lbl.text = "特质 · 效率"
+	trait_lbl.add_theme_font_size_override("font_size", 10)
+	trait_lbl.add_theme_color_override("font_color", Color(0.88, 0.80, 0.96))
+	trait_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	trait_lbl.clip_text = true
+	outer.add_child(trait_lbl)
+
 	var bars_row := HBoxContainer.new()
 	bars_row.add_theme_constant_override("separation", 6)
 	bars_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -2092,6 +2444,7 @@ func _build_crew_card(crew_idx: int, cdef: Dictionary) -> Dictionary:
 		"name_lbl": name_lbl,
 		"duty_lbl": duty_lbl,
 		"detail_lbl": detail_lbl,
+		"trait_lbl": trait_lbl,
 		"hunger": h_pack,
 		"warmth": w_pack,
 		"morale": m_pack,
@@ -2496,7 +2849,12 @@ func _refresh_hud() -> void:
 	var slot := sim.get_current_slot()
 	var slot_name := String(slot.get("name", "清晨"))
 	var outdoor := sim.get_outdoor_temp()
-	_top_day_label.text = "第%d/%d天·%s %d℃" % [sim.day, sim.target_days, slot_name, int(round(outdoor))]
+	var diff_info_now := sim.get_difficulty_info()
+	var diff_name_now := String(diff_info_now.get("name", "标准"))
+	if sim.difficulty_endless:
+		_top_day_label.text = "第%d天·无尽·%s %d℃" % [sim.day, slot_name, int(round(outdoor))]
+	else:
+		_top_day_label.text = "第%d/%d天·%s %d℃" % [sim.day, sim.target_days, slot_name, int(round(outdoor))]
 	var sc_info := sim.get_scenario_info()
 	if _btn_scenario != null:
 		_btn_scenario.text = "场景:%s[N]" % String(sc_info.get("name", "标准站"))
@@ -2572,7 +2930,8 @@ func _refresh_hud() -> void:
 				mod_tag = " · 效果:%s(%.1f天)" % [String(mods_sum[0].get("label", "")), float(mods_sum[0].get("remaining_days", 0.0))]
 				if mods_sum.size() > 1:
 					mod_tag += "+%d" % (mods_sum.size() - 1)
-			_event_label.text = "极地平稳 · 预警 %ds%s%s" % [next_t, night_tag, mod_tag]
+			var press_tag := " · 寒潮压力%d%%" % int(round(sim.pressure_factor * 100.0)) if sim.pressure_factor > 0.005 else ""
+			_event_label.text = "极地平稳·%s · 预警 %ds%s%s%s" % [diff_name_now, next_t, night_tag, mod_tag, press_tag]
 			_event_label.add_theme_color_override("font_color", Color(0.78, 0.90, 0.98))
 			_event_icon.modulate = Color(0.52, 0.86, 1.0)
 			_status_strip.add_theme_stylebox_override("panel", _make_panel_style(Color(0.06, 0.11, 0.18, 0.90), Color(0.30, 0.56, 0.76, 0.76), 7, 8, 4))
@@ -2657,6 +3016,25 @@ func _refresh_hud() -> void:
 		duty_lbl.text = "[已倒下]" if not alive else "[%s]" % st
 		duty_lbl.add_theme_color_override("font_color", Color(1.0, 0.42, 0.38) if not alive else Color(0.58, 0.90, 1.0))
 		detail_lbl.text = "班次:%s · %s" % [sched_lbl, det] if alive else "需要救援 · 已失能"
+		var tinfo := sim.get_crew_trait_info(i)
+		var pos_arr: Array = tinfo.get("positive", [])
+		var neg_arr: Array = tinfo.get("negative", [])
+		var pos_txt := "、".join(pos_arr) if pos_arr.size() > 0 else "-"
+		var neg_txt := "、".join(neg_arr) if neg_arr.size() > 0 else "-"
+		var eff_pct := int(round(float(ag.get("efficiency", 1.0)) * 100.0))
+		var mstate := String(ag.get("morale_state", "normal"))
+		var mstate_lbl := sim.get_morale_state_label(mstate)
+		var trait_lbl: Label = card["trait_lbl"]
+		if alive:
+			trait_lbl.text = "%s·%s ｜ 效率%d%% %s" % [pos_txt, neg_txt, eff_pct, mstate_lbl]
+		else:
+			trait_lbl.text = "特质:%s·%s" % [pos_txt, neg_txt]
+		if mstate == "breakdown":
+			trait_lbl.add_theme_color_override("font_color", Color(1.0, 0.42, 0.38))
+		elif mstate == "encouraged":
+			trait_lbl.add_theme_color_override("font_color", Color(1.0, 0.86, 0.40))
+		else:
+			trait_lbl.add_theme_color_override("font_color", Color(0.84, 0.82, 0.96))
 
 		_update_mini_bar(card["hunger"], hu, alive)
 		_update_mini_bar(card["warmth"], wa, alive)
@@ -2779,7 +3157,7 @@ func _refresh_hud() -> void:
 			_inspector_kitchen_row.visible = false
 	else:
 		_inspector_title.text = "冰原温室站概览"
-		_inspector_body.text = "F 检修 · E 启停 · V 换种 · J 排班 · G 应急 · K 烹餐 · T 冷储 · B 渡峰 · N 场景\n1-6 建造 · X 拆除 · H/L/U/O 四层视图 · Space 暂停"
+		_inspector_body.text = "F 检修 · E 启停 · V 换种 · J 排班 · G 应急 · K 烹餐 · T 冷储 · B 渡峰 · N 场景/难度\n1-6 建造 · X 拆除 · H/L/U/O 四层视图 · Space 暂停\nZ 存档 · F9 读档 · Y 科技 · P 统计（日末自动存档）"
 		_inspector_status_label.visible = false
 		_inspector_actions_row.visible = false
 		_inspector_crop_btn.visible = false
@@ -2804,6 +3182,26 @@ func _update_mini_bar(pack: Dictionary, val: float, alive: bool) -> void:
 	bar.add_theme_stylebox_override("fill", _make_bar_style(col, 2))
 
 
+func _count_player_built_modules() -> int:
+	if sim == null:
+		return 0
+	var n := 0
+	for i in range(sim.grid.module_ids.size()):
+		if not sim.grid.module_ids[i].is_empty() and sim.grid.fixed_flags[i] == 0:
+			n += 1
+	return n
+
+
+func _count_crew_morale_state(state_id: String) -> int:
+	if sim == null:
+		return 0
+	var n := 0
+	for ag in sim.crew_agents:
+		if bool(ag.get("alive", true)) and String(ag.get("morale_state", "normal")) == state_id:
+			n += 1
+	return n
+
+
 func get_hud_state() -> Dictionary:
 	var hchk := compute_hover_info(view.hover_cell, view.active_tool) if (sim != null and view != null) else {}
 	var sel_dur := 100.0
@@ -2820,7 +3218,13 @@ func get_hud_state() -> Dictionary:
 
 	var crew_states: Array = []
 	if sim != null:
+		var crew_idx_iter := 0
 		for ag in sim.crew_agents:
+			var tinfo := sim.get_crew_trait_info(crew_idx_iter)
+			var t_names: Array = []
+			for t_item in (tinfo.get("traits", []) as Array):
+				if t_item is Dictionary:
+					t_names.append(String((t_item as Dictionary).get("name", "")))
 			crew_states.append({
 				"id": String(ag.get("id", "")),
 				"name": String(ag.get("name", "")),
@@ -2829,7 +3233,15 @@ func get_hud_state() -> Dictionary:
 				"state": String(ag.get("state", "")),
 				"detail": String(ag.get("status_detail", "")),
 				"work_progress": snappedf(float(ag.get("work_progress", 0.0)), 0.01),
+				"morale": snappedf(float(ag.get("morale", 0.0)), 0.1),
+				"morale_state": String(ag.get("morale_state", "normal")),
+				"morale_state_label": sim.get_morale_state_label(String(ag.get("morale_state", "normal"))),
+				"efficiency": snappedf(float(ag.get("efficiency", 1.0)), 0.01),
+				"traits": t_names,
+				"trait_positive": tinfo.get("positive", []),
+				"trait_negative": tinfo.get("negative", []),
 			})
+			crew_idx_iter += 1
 
 	return {
 		"ready": sim != null and _ui_root != null,
@@ -2914,6 +3326,7 @@ func get_hud_state() -> Dictionary:
 		"scenario_panel_open": _scenario_panel.visible if _scenario_panel else false,
 		"grid_width": sim.grid.width if sim else 0,
 		"grid_height": sim.grid.height if sim else 0,
+		"built_module_count": _count_player_built_modules(),
 		"decision_pending": sim.has_pending_decision() if sim else false,
 		"decision_id": sim.pending_decision_id if sim else "",
 		"decision_name": String(sim.get_pending_decision_summary().get("name", "")) if sim else "",
@@ -2943,6 +3356,40 @@ func get_hud_state() -> Dictionary:
 		"total_faults": sim.total_faults if sim else 0,
 		"stat_samples_count": sim.stat_samples.size() if sim else 0,
 		"stat_history_days": sim.stats_history.size() if sim else 0,
+		"crew_avg_morale": snappedf(sim.avg_crew_morale, 0.1) if sim else 0.0,
+		"crew_breakdown_count": _count_crew_morale_state("breakdown"),
+		"crew_encouraged_count": _count_crew_morale_state("encouraged"),
+		"save_version": SaveManager.SAVE_VERSION,
+		"save_exists": bool(_save_meta_cache.get("exists", false)),
+		"save_valid": bool(_save_meta_cache.get("valid", false)),
+		"save_reason": String(_save_meta_cache.get("reason", "")),
+		"save_kind": String(_save_meta_cache.get("kind", "")),
+		"save_saved_at": String(_save_meta_cache.get("saved_at", "")),
+		"save_meta_day": int((_save_meta_cache.get("summary", {}) as Dictionary).get("day", 0)) if _save_meta_cache.get("summary", {}) is Dictionary else 0,
+		"save_meta_scenario": String((_save_meta_cache.get("summary", {}) as Dictionary).get("scenario_id", "")) if _save_meta_cache.get("summary", {}) is Dictionary else "",
+		"save_loaded_on_start": _save_loaded_on_start,
+		"save_last_ok": _last_save_ok,
+		"save_last_message": _last_save_message,
+		"achievements_total": _achievement_manager.defs.size() if _achievement_manager != null else 0,
+		"achievements_unlocked_count": _achievement_manager.get_unlocked_count() if _achievement_manager != null else 0,
+		"achievements_unlocked_ids": _achievement_manager.unlocked.keys() if _achievement_manager != null else [],
+		"achievement_popup_visible": _achievement_popup.visible if _achievement_popup != null else false,
+		"achievement_popup_id": _achievement_popup_id,
+		"achievement_popup_name": _achievement_popup_name,
+		"difficulty_mode": sim.difficulty_mode if sim else "standard",
+		"difficulty_name": String(sim.get_difficulty_info().get("name", "标准")) if sim else "标准",
+		"difficulty_count": config_loader.difficulty_order.size() if config_loader else 0,
+		"difficulty_ids": config_loader.difficulty_order.duplicate() if config_loader else [],
+		"is_endless": sim.difficulty_endless if sim else false,
+		"pressure_factor": snappedf(sim.pressure_factor, 0.001) if sim else 0.0,
+		"pressure_outdoor_delta": snappedf(sim.pressure_outdoor_delta, 0.01) if sim else 0.0,
+		"pressure_night_delta": snappedf(sim.pressure_night_delta, 0.01) if sim else 0.0,
+		"pressure_wear_mult": snappedf(sim.pressure_wear_mult, 0.001) if sim else 1.0,
+		"chain_count": config_loader.chain_order.size() if config_loader else 0,
+		"chains_done": _count_chains_done(),
+		"chain_history_count": sim.chain_history.size() if sim else 0,
+		"chain_last_ending": _last_chain_ending(),
+		"chain_summaries": sim.get_chain_summaries() if sim else [],
 	}
 
 

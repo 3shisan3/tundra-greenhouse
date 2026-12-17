@@ -5,40 +5,172 @@
       "name": "林寒",
       "role": "机电工程师",
       "specialty": "repair",
-      "default_schedule": ["repair", "repair", "comm", "repair"],
+      "default_schedule": [
+        "repair",
+        "repair",
+        "comm",
+        "repair"
+      ],
       "sprite": "res://assets/sprites/crew/crew_blue.png",
-      "home_cell": [5, 6],
-      "accent_color": [0.35, 0.76, 0.98]
+      "home_cell": [
+        5,
+        6
+      ],
+      "accent_color": [
+        0.35,
+        0.76,
+        0.98
+      ],
+      "traits": [
+        {
+          "id": "iron_artisan",
+          "name": "铁腕工匠",
+          "kind": "positive",
+          "desc": "维修作业效率 +15%",
+          "effects": {
+            "repair_eff_mult": 0.15
+          }
+        },
+        {
+          "id": "taciturn",
+          "name": "沉默寡言",
+          "kind": "negative",
+          "desc": "鼓舞阈值 +8，士气自然恢复 -15%",
+          "effects": {
+            "encourage_threshold_add": 8.0,
+            "morale_recovery_mult": -0.15
+          }
+        }
+      ]
     },
     {
       "id": "su_nuan",
       "name": "苏暖",
       "role": "农艺师",
       "specialty": "farm",
-      "default_schedule": ["farm", "farm", "farm", "rest"],
+      "default_schedule": [
+        "farm",
+        "farm",
+        "farm",
+        "rest"
+      ],
       "sprite": "res://assets/sprites/crew/crew_orange.png",
-      "home_cell": [10, 6],
-      "accent_color": [0.98, 0.62, 0.28]
+      "home_cell": [
+        10,
+        6
+      ],
+      "accent_color": [
+        0.98,
+        0.62,
+        0.28
+      ],
+      "traits": [
+        {
+          "id": "green_thumb",
+          "name": "绿手指",
+          "kind": "positive",
+          "desc": "农耕作业效率 +15%",
+          "effects": {
+            "farm_eff_mult": 0.15
+          }
+        },
+        {
+          "id": "cold_blooded",
+          "name": "体寒",
+          "kind": "negative",
+          "desc": "体温流失 +20%",
+          "effects": {
+            "warmth_loss_mult": 0.2
+          }
+        }
+      ]
     },
     {
       "id": "chen_mo",
       "name": "陈默",
       "role": "后勤炊事",
       "specialty": "cook",
-      "default_schedule": ["cook", "farm", "cook", "rest"],
+      "default_schedule": [
+        "cook",
+        "farm",
+        "cook",
+        "rest"
+      ],
       "sprite": "res://assets/sprites/crew/crew_green.png",
-      "home_cell": [6, 4],
-      "accent_color": [0.34, 0.86, 0.56]
+      "home_cell": [
+        6,
+        4
+      ],
+      "accent_color": [
+        0.34,
+        0.86,
+        0.56
+      ],
+      "traits": [
+        {
+          "id": "warm_chef",
+          "name": "暖胃大厨",
+          "kind": "positive",
+          "desc": "烹餐效率 +20%，每批热餐额外鼓舞全队士气 +1.5",
+          "effects": {
+            "cook_eff_mult": 0.2,
+            "team_cook_morale_bonus": 1.5
+          }
+        },
+        {
+          "id": "anxious",
+          "name": "易焦虑",
+          "kind": "negative",
+          "desc": "士气低于 35 时效率额外 -25%，崩溃阈值 +4",
+          "effects": {
+            "low_morale_eff_penalty": -0.25,
+            "breakdown_threshold_add": 4.0
+          }
+        }
+      ]
     },
     {
       "id": "ye_qing",
       "name": "叶晴",
       "role": "通讯专家",
       "specialty": "comm",
-      "default_schedule": ["comm", "comm", "comm", "repair"],
+      "default_schedule": [
+        "comm",
+        "comm",
+        "comm",
+        "repair"
+      ],
       "sprite": "res://assets/sprites/crew/crew_yellow.png",
-      "home_cell": [16, 6],
-      "accent_color": [0.98, 0.84, 0.30]
+      "home_cell": [
+        16,
+        6
+      ],
+      "accent_color": [
+        0.98,
+        0.84,
+        0.3
+      ],
+      "traits": [
+        {
+          "id": "optimist",
+          "name": "乐观播音员",
+          "kind": "positive",
+          "desc": "士气恢复速度 +30%",
+          "effects": {
+            "morale_recovery_mult": 0.3
+          }
+        },
+        {
+          "id": "night_owl",
+          "name": "夜猫子",
+          "kind": "negative",
+          "desc": "饥饿消耗 +10%，休息舱士气恢复 -20%",
+          "effects": {
+            "hunger_decay_mult": 0.1,
+            "rest_morale_mult": -0.2
+          }
+        }
+      ]
     }
   ]
 }

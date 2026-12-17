@@ -1,0 +1,253 @@
+{
+  "version": 1,
+  "chains": [
+    {
+      "id": "signal_orbit",
+      "name": "轨道信标链",
+      "trigger_day": 2,
+      "stages": [
+        {
+          "id": "orbit_drift",
+          "name": "轨道信标漂移",
+          "category": "事件链",
+          "desc": "轨道信标信号漂移，通讯塔捕捉到的载波忽强忽弱。现在就校准，还是等下一次过境？",
+          "options": [
+            {
+              "id": "calibrate",
+              "label": "立即校准天线",
+              "desc": "消耗 8 建材校准相位，为后续回传打好基础，并推进通讯 +2%。",
+              "effects": { "materials": -8, "comm_pct": 2.0 }
+            },
+            {
+              "id": "standby",
+              "label": "备用频段待机",
+              "desc": "省下建材，回收冷凝水 +6 并保存体力，但信标基线未校准。",
+              "effects": { "water": 6.0 }
+            }
+          ]
+        },
+        {
+          "id": "orbit_window",
+          "name": "信标回传窗口",
+          "category": "事件链",
+          "delay_days": 2,
+          "desc": "两天后的回传窗口即将开启。上一阶段的校准决定将改变这次回传的通讯增益、耗电与士气。",
+          "options": [
+            {
+              "id": "full_burst",
+              "label": "全功率回传",
+              "desc": "校准过：通讯 +10% 并消耗 6 电量；未校准：仅通讯 +3% 且队员士气 -2。",
+              "effects": {},
+              "prev_effects": {
+                "calibrate": { "comm_pct": 10.0, "battery": -6.0 },
+                "standby": { "comm_pct": 3.0, "crew_morale": -2.0 }
+              }
+            },
+            {
+              "id": "phased_burst",
+              "label": "分段低耗回传",
+              "desc": "校准过：通讯 +6%、士气 +2；未校准：通讯 +8% 并补水 +4。",
+              "effects": {},
+              "prev_effects": {
+                "calibrate": { "comm_pct": 6.0, "crew_morale": 2.0 },
+                "standby": { "comm_pct": 8.0, "water": 4.0 }
+              }
+            }
+          ]
+        }
+      ],
+      "endings": {
+        "calibrate>full_burst": { "title": "深空回声", "desc": "精准校准换来清晰的全功率回传，救援频道记住了温室站的名字。", "effects": { "comm_pct": 4.0 } },
+        "calibrate>phased_burst": { "title": "稳健频段", "desc": "分段回传稳扎稳打，队员也因秩序井然而安心。", "effects": { "crew_morale": 2.0 } },
+        "standby>full_burst": { "title": "侥幸抢通", "desc": "没有校准的回传险险成功，信号断续但足以被轨道站捕捉。", "effects": { "battery": -2.0 } },
+        "standby>phased_burst": { "title": "意外收获", "desc": "分段低耗回传补回了不少冷凝水，通讯推进超出预期。", "effects": { "water": 5.0 } }
+      }
+    },
+    {
+      "id": "blight_outbreak",
+      "name": "霜霉蔓延链",
+      "trigger_day": 3,
+      "stages": [
+        {
+          "id": "blight_first",
+          "name": "霜霉初现",
+          "category": "事件链",
+          "desc": "种植架叶面发现霜霉斑点，扩散速度未知。立即喷药还是隔离观察？",
+          "options": [
+            {
+              "id": "spray",
+              "label": "立即喷药",
+              "desc": "消耗 6 建材与药剂清理病叶，队员略感疲惫（士气 -1）。",
+              "effects": { "materials": -6, "crew_morale": -1.0 }
+            },
+            {
+              "id": "isolate",
+              "label": "隔离观察",
+              "desc": "暂不处理，隔离病株观察，队员忧心忡忡（士气 -3）。",
+              "effects": { "crew_morale": -3.0 }
+            }
+          ]
+        },
+        {
+          "id": "blight_spread",
+          "name": "霜霉扩散评估",
+          "category": "事件链",
+          "delay_days": 2,
+          "desc": "两天后病斑情况更新。早期处理与否将决定消杀成本和队员士气走向。",
+          "options": [
+            {
+              "id": "deep_clean",
+              "label": "全站消杀",
+              "desc": "早期喷药：耗水 6、士气 +3；拖延观察：耗水 12、建材 4、士气 +1。",
+              "effects": {},
+              "prev_effects": {
+                "spray": { "water": -6.0, "crew_morale": 3.0 },
+                "isolate": { "water": -12.0, "materials": -4, "crew_morale": 1.0 }
+              }
+            },
+            {
+              "id": "coexist",
+              "label": "与菌共存",
+              "desc": "早期喷药：士气 +2、补水 2；拖延观察：士气 -4、补水 3。",
+              "effects": {},
+              "prev_effects": {
+                "spray": { "crew_morale": 2.0, "water": 2.0 },
+                "isolate": { "crew_morale": -4.0, "water": 3.0 }
+              }
+            }
+          ]
+        }
+      ],
+      "endings": {
+        "spray>deep_clean": { "title": "洁净温室", "desc": "病害被及时扑灭，温室恢复清爽，通讯维修也少了后顾之忧。", "effects": { "comm_pct": 2.0 } },
+        "spray>coexist": { "title": "带菌共存", "desc": "低剂量控制住了病斑，队员逐渐接受了与微生物共处。", "effects": { "crew_morale": 1.0 } },
+        "isolate>deep_clean": { "title": "亡羊补牢", "desc": "拖延让消杀格外费力，好在温室最终保住了。", "effects": { "materials": -2 } },
+        "isolate>coexist": { "title": "病斑蔓延", "desc": "观望太久，病斑扩散到更多种植架，队员士气受挫。", "effects": { "crew_morale": -2.0 } }
+      }
+    },
+    {
+      "id": "home_letters",
+      "name": "南极家书链",
+      "trigger_day": 4,
+      "stages": [
+        {
+          "id": "letter_arrives",
+          "name": "家书抵站",
+          "category": "事件链",
+          "desc": "通讯塔截获一段来自家乡的语音家书。公开朗读鼓舞全队，还是私下保管？",
+          "options": [
+            {
+              "id": "share",
+              "label": "公开朗读",
+              "desc": "全队一起听家书，士气 +6。",
+              "effects": { "crew_morale": 6.0 }
+            },
+            {
+              "id": "keep",
+              "label": "私下保管",
+              "desc": "先专注维修，通讯 +1%、士气 +1。",
+              "effects": { "comm_pct": 1.0, "crew_morale": 1.0 }
+            }
+          ]
+        },
+        {
+          "id": "reply_window",
+          "name": "集体回信",
+          "category": "事件链",
+          "delay_days": 2,
+          "desc": "两天后回信窗口开启。此前是否公开家书，将影响回信带来的士气与通讯增益。",
+          "options": [
+            {
+              "id": "group_reply",
+              "label": "集体回信",
+              "desc": "已公开朗读：士气 +8、通讯 +2；私下保管：士气 +5、通讯 +4。",
+              "effects": {},
+              "prev_effects": {
+                "share": { "crew_morale": 8.0, "comm_pct": 2.0 },
+                "keep": { "crew_morale": 5.0, "comm_pct": 4.0 }
+              }
+            },
+            {
+              "id": "save_letter",
+              "label": "封存信笺",
+              "desc": "已公开朗读：士气 +3、通讯 +3；私下保管：士气 +2、通讯 +6。",
+              "effects": {},
+              "prev_effects": {
+                "share": { "crew_morale": 3.0, "comm_pct": 3.0 },
+                "keep": { "crew_morale": 2.0, "comm_pct": 6.0 }
+              }
+            }
+          ]
+        }
+      ],
+      "endings": {
+        "share>group_reply": { "title": "极夜合唱", "desc": "四名队员围着通讯塔唱起家乡小调，士气高涨。", "effects": { "crew_morale": 4.0 } },
+        "share>save_letter": { "title": "温暖回忆", "desc": "朗读过的家书被郑重封存，成为极夜里最温暖的记忆。", "effects": { "comm_pct": 1.0 } },
+        "keep>group_reply": { "title": "迟到的回信", "desc": "虽然晚了一步，集体回信仍让队员与家乡重新连上线。", "effects": { "comm_pct": 2.0 } },
+        "keep>save_letter": { "title": "专注守望", "desc": "把思念收进抽屉，队员把全部精力投入通讯修复。", "effects": { "comm_pct": 3.0 } }
+      }
+    },
+    {
+      "id": "reactor_waste_heat",
+      "name": "反应堆余热链",
+      "trigger_day": 5,
+      "stages": [
+        {
+          "id": "waste_spike",
+          "name": "余热波动",
+          "category": "事件链",
+          "desc": "反应堆余热输出出现波动。强化冷却回路消耗建材但回收电量，还是维持现状？",
+          "options": [
+            {
+              "id": "cooling_loop",
+              "label": "强化冷却回路",
+              "desc": "消耗 10 建材改造回路，回收 8 点电量。",
+              "effects": { "materials": -10, "battery": 8.0 }
+            },
+            {
+              "id": "hold",
+              "label": "维持现状",
+              "desc": "不耗建材，但余热外泄让队员体温 -3。",
+              "effects": { "crew_warmth": -3.0 }
+            }
+          ]
+        },
+        {
+          "id": "heat_recovery",
+          "name": "余热回收改造",
+          "category": "事件链",
+          "delay_days": 2,
+          "desc": "两天后余热回收窗口到来。此前是否强化冷却回路，将决定供暖与电量的收益。",
+          "options": [
+            {
+              "id": "link_heating",
+              "label": "接入站内供暖",
+              "desc": "已改造回路：全员体温 +9、电量 +5；维持现状：体温 +6、电量 -2。",
+              "effects": {},
+              "prev_effects": {
+                "cooling_loop": { "crew_warmth": 9.0, "battery": 5.0 },
+                "hold": { "crew_warmth": 6.0, "battery": -2.0 }
+              }
+            },
+            {
+              "id": "seal_conservative",
+              "label": "保守封存",
+              "desc": "已改造回路：回收建材 6、体温 +1；维持现状：回收建材 2、体温 +2。",
+              "effects": {},
+              "prev_effects": {
+                "cooling_loop": { "materials": 6, "crew_warmth": 1.0 },
+                "hold": { "materials": 2, "crew_warmth": 2.0 }
+              }
+            }
+          ]
+        }
+      ],
+      "endings": {
+        "cooling_loop>link_heating": { "title": "余热暖流", "desc": "回收的余热温暖了整个站舱，队员面色红润。", "effects": { "crew_warmth": 4.0 } },
+        "cooling_loop>seal_conservative": { "title": "回收零件", "desc": "拆解回路回收了一批宝贵建材。", "effects": { "materials": 3 } },
+        "hold>link_heating": { "title": "惊险并网", "desc": "未经改造的余热勉强并入供暖，至少队员们暖和了一些。", "effects": { "crew_warmth": 2.0 } },
+        "hold>seal_conservative": { "title": "保守收尾", "desc": "余热系统被安全封存，还顺手回收了一些冷凝水。", "effects": { "water": 3.0 } }
+      }
+    }
+  ]
+}

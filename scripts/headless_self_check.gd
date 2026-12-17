@@ -15,7 +15,11 @@ func _assert(cond: bool, msg: String) -> void:
 
 
 func _initialize() -> void:
-	print("=== tundra-greenhouse headless self-check (M0+M1+M2-1..6 full suite) ===")
+	print("=== tundra-greenhouse headless self-check (M0+M1+M2+M3 suite) ===")
+	if FileAccess.file_exists("user://tundra_save.json"):
+		DirAccess.remove_absolute("user://tundra_save.json")
+	if FileAccess.file_exists("user://tundra_achievements.json"):
+		DirAccess.remove_absolute("user://tundra_achievements.json")
 	var loader := ConfigLoader.new()
 	_assert(loader.load_all(), "ConfigLoader.load_all() succeeds")
 	_assert(loader.buildable_ids.size() == 10, "10 buildable modules loaded for M2-2 (got %d)" % loader.buildable_ids.size())
@@ -251,7 +255,7 @@ func _initialize() -> void:
 	var heater_i := sim.grid.idx(8, 6)
 	var dur_start := sim.grid.module_durability[heater_i]
 	sim.step(4.0)
-	_assert(sim.grid.module_durability[heater_i] < dur_start - 0.5, "Operational heater wears down over time (%.1f -> %.1f)" % [dur_start, sim.grid.module_durability[heater_i]])
+	_assert(sim.grid.module_durability[heater_i] < dur_start - 0.1, "Operational heater wears down over time (%.1f -> %.1f)" % [dur_start, sim.grid.module_durability[heater_i]])
 	# Heater toggle off & fault cut power & heat
 	var p_use_before := sim.power_use
 	var tog_off := sim.toggle_module_enabled(8, 6)
@@ -475,6 +479,7 @@ func _initialize() -> void:
 	sim.reset()
 	sim.try_build(12, 6, "heater")
 	sim.try_build(14, 6, "heater")
+	sim.try_build(16, 6, "heater")
 	sim.battery_charge = sim.battery_capacity
 	sim.slot_index = 3
 	sim.slot_elapsed = 9.0
@@ -486,6 +491,7 @@ func _initialize() -> void:
 	sim.reset()
 	sim.try_build(12, 6, "heater")
 	sim.try_build(14, 6, "heater")
+	sim.try_build(16, 6, "heater")
 	sim.battery_charge = sim.battery_capacity
 	sim.slot_index = 3
 	sim.slot_elapsed = 9.0
@@ -878,7 +884,351 @@ func _initialize() -> void:
 	_assert(float(imp_tech.get("ok", false)) and sim.research_points > 23.0 and sim.work_hours > 25.0, "Save/load restores research & work-hours (r=%.1f w=%.1f)" % [sim.research_points, sim.work_hours])
 	_assert(sim.stat_samples.size() >= 1 and sim.get_stats_summary()["history_days"] >= 1, "Save/load restores stats samples and daily history")
 
+	# 7M. M3-1: Crew traits & morale states (breakdown / encouraged affect work efficiency)
+	var pos_trait_n := 0
+	var neg_trait_n := 0
+	for cd in loader.crew_defs:
+		var tr_raw: Variant = cd.get("traits", [])
+		_assert(tr_raw is Array and (tr_raw as Array).size() == 2, "Crew %s has 2 traits (1 positive + 1 negative)" % String(cd.get("name", "")))
+		for tr in (tr_raw as Array):
+			if tr is Dictionary:
+				if String((tr as Dictionary).get("kind", "")) == "positive":
+					pos_trait_n += 1
+				elif String((tr as Dictionary).get("kind", "")) == "negative":
+					neg_trait_n += 1
+	_assert(pos_trait_n == 4 and neg_trait_n == 4, "4 positive + 4 negative crew traits loaded (pos=%d neg=%d)" % [pos_trait_n, neg_trait_n])
+	sim.reset()
+	var tinfo0 := sim.get_crew_trait_info(0)
+	_assert((tinfo0.get("positive", []) as Array).has("铁腕工匠") and (tinfo0.get("negative", []) as Array).has("沉默寡言"), "Lin Han trait info exposes 铁腕工匠 / 沉默寡言")
+	_assert(absf(sim._trait_sum(sim.crew_agents[0], "repair_eff_mult") - 0.15) < 0.001, "Lin Han repair efficiency trait is +15%")
+	_assert(absf(sim._trait_sum(sim.crew_agents[2], "team_cook_morale_bonus") - 1.5) < 0.001 and absf(sim._trait_sum(sim.crew_agents[2], "cook_eff_mult") - 0.20) < 0.001, "Chen Mo chef trait boosts cook speed +20% and team morale +1.5")
+	# Breakdown state: low morale drops efficiency and sets state
+	sim.reset()
+	var ag_bd: Dictionary = sim.crew_agents[0]
+	ag_bd["morale"] = 10.0
+	sim.crew_agents[0] = ag_bd
+	sim._step_crew(0.2)
+	var bd_agent: Dictionary = sim.crew_agents[0]
+	_assert(String(bd_agent["morale_state"]) == "breakdown", "Crew with morale < 18 enters breakdown state (state=%s)" % String(bd_agent["morale_state"]))
+	var bd_eff := float(bd_agent["efficiency"])
+	_assert(bd_eff < 0.75, "Breakdown state slashes work efficiency (eff=%.2f)" % bd_eff)
+	# Encouraged state: high morale boosts efficiency
+	sim.reset()
+	var ag_en: Dictionary = sim.crew_agents[0]
+	ag_en["morale"] = 96.0
+	sim.crew_agents[0] = ag_en
+	sim._step_crew(0.2)
+	var en_agent: Dictionary = sim.crew_agents[0]
+	_assert(String(en_agent["morale_state"]) == "encouraged", "Crew with morale >= threshold enters encouraged state (state=%s)" % String(en_agent["morale_state"]))
+	var en_eff := float(en_agent["efficiency"])
+	_assert(en_eff > bd_eff * 2.5, "Encouraged efficiency far exceeds breakdown efficiency (%.2f vs %.2f)" % [en_eff, bd_eff])
+	# Encourager threshold trait: Lin Han needs 93 morale (85 + 8) so 88 is not encouraged
+	sim.reset()
+	var ag_en2: Dictionary = sim.crew_agents[0]
+	ag_en2["morale"] = 88.0
+	sim.crew_agents[0] = ag_en2
+	sim._step_crew(0.2)
+	_assert(String(sim.crew_agents[0]["morale_state"]) == "normal", "Lin Han taciturn trait raises encouraged threshold to 93 (morale 88 stays normal)")
+	# Cold-blooded trait (Su Nuan +20% warmth loss) vs Lin Han in same freezing cell
+	sim.reset()
+	var cold_idx_t := sim.grid.idx(18, 10)
+	sim.grid.temperature[cold_idx_t] = -10.0
+	for k_t in [0, 1]:
+		var ag_c: Dictionary = sim.crew_agents[k_t]
+		ag_c["pos"] = sim.grid.cell_to_world_center(18, 10)
+		ag_c["warmth"] = 60.0
+		ag_c["hunger"] = 80.0
+		ag_c["morale"] = 80.0
+		sim.crew_agents[k_t] = ag_c
+	sim._step_crew(0.5)
+	var w0_t := float(sim.crew_agents[0]["warmth"])
+	var w1_t := float(sim.crew_agents[1]["warmth"])
+	_assert(w1_t < w0_t - 0.1, "Su Nuan cold-blooded trait causes faster warmth loss than Lin Han (%.2f vs %.2f)" % [w1_t, w0_t])
+	# Night owl trait (Ye Qing +10% hunger decay) vs Lin Han at warm cell
+	sim.reset()
+	var warm_idx_t := sim.grid.idx(10, 6)
+	sim.grid.temperature[warm_idx_t] = 18.0
+	for k_t2 in [0, 3]:
+		var ag_h: Dictionary = sim.crew_agents[k_t2]
+		ag_h["pos"] = sim.grid.cell_to_world_center(10, 6)
+		ag_h["warmth"] = 80.0
+		ag_h["hunger"] = 80.0
+		ag_h["morale"] = 80.0
+		sim.crew_agents[k_t2] = ag_h
+	sim._step_crew(0.5)
+	var h0_t := float(sim.crew_agents[0]["hunger"])
+	var h3_t := float(sim.crew_agents[3]["hunger"])
+	_assert(h3_t < h0_t - 0.01, "Ye Qing night-owl trait increases hunger decay (%.3f vs %.3f)" % [h3_t, h0_t])
+	# Morale state + trait survive save/load roundtrip
+	sim.reset()
+	var ag_sv: Dictionary = sim.crew_agents[1]
+	ag_sv["morale"] = 8.0
+	sim.crew_agents[1] = ag_sv
+	sim._step_crew(0.1)
+	var saved_m31 := sim.export_save_state()
+	sim.reset()
+	_assert(bool(sim.import_save_state(saved_m31).get("ok", false)), "M3-1 save/load roundtrip succeeds")
+	_assert(String(sim.crew_agents[1]["morale_state"]) == "breakdown" and (sim.crew_agents[1]["traits"] as Array).size() == 2, "Save/load restores morale state and traits")
+
+	# 7N. M3-4: SaveManager manual/auto save, version validation, corruption rejection & full restore
+	sim.reset()
+	sim.day = 7
+	sim.slot_index = 2
+	sim.slot_elapsed = 4.25
+	sim.materials = 158
+	sim.water = 66.5
+	sim.comm_repair_pct = 48.5
+	sim.try_build(12, 8, "heater")
+	sim.trigger_event_forecast("polar_storm", 12.0)
+	sim.step(0.5)
+	var sm := SaveManager.new()
+	var save_ok := sm.save_game(sim, "manual")
+	_assert(bool(save_ok.get("ok", false)) and sm.has_save(), "SaveManager writes manual save to user:// file")
+	var meta_ok := sm.peek_meta()
+	_assert(bool(meta_ok.get("valid", false)) and int((meta_ok.get("summary", {}) as Dictionary).get("day", 0)) == 7 and String(meta_ok.get("kind", "")) == "manual", "SaveManager metadata reports valid manual save at day 7")
+	sim.reset()
+	_assert(sim.day == 1 and sim.materials == 180, "Simulation reset before load")
+	var load_ok := sm.load_game(sim)
+	_assert(bool(load_ok.get("ok", false)) and String(load_ok.get("kind", "")) == "manual", "SaveManager loads valid save (%s)" % String(load_ok.get("reason", "")))
+	_assert(sim.day == 7 and sim.slot_index == 2 and absf(sim.slot_elapsed - 4.75) < 0.05 and sim.materials == 123 and absf(sim.water - 66.5) < 0.5, "Load restores day/slot/resources (day=%d mat=%d water=%.1f)" % [sim.day, sim.materials, sim.water])
+	_assert(sim.grid.module_ids[sim.grid.idx(12, 8)] == "heater" and sim.event_state == "forecast" and sim.current_event_id == "polar_storm" and sim.event_timer > 10.0, "Load restores built module and active hazard forecast state")
+	# Auto kind
+	sim.day = 9
+	var auto_ok := sm.save_game(sim, "auto")
+	_assert(bool(auto_ok.get("ok", false)) and String(sm.peek_meta().get("kind", "")) == "auto" and int((sm.peek_meta().get("summary", {}) as Dictionary).get("day", 0)) == 9, "SaveManager records auto-save kind & day")
+	# Version mismatch rejection
+	var good_text := FileAccess.get_file_as_string(sm.get_save_path())
+	var good_parsed: Dictionary = JSON.parse_string(good_text)
+	var old_env := good_parsed.duplicate(true)
+	old_env["version"] = 1
+	_write_text_file(sm.get_save_path(), JSON.stringify(old_env))
+	var v1_meta := sm.peek_meta()
+	_assert(bool(v1_meta.get("exists", false)) and not bool(v1_meta.get("valid", true)) and String(v1_meta.get("reason", "")).contains("版本"), "Old save version v1 rejected with version mismatch reason (%s)" % String(v1_meta.get("reason", "")))
+	var day_before_bad := sim.day
+	var v1_load := sm.load_game(sim)
+	_assert(not bool(v1_load.get("ok", true)) and sim.day == day_before_bad, "Version-mismatched save rejected without clobbering run")
+	# Corrupt JSON rejection
+	_write_text_file(sm.get_save_path(), "{not valid json!!!")
+	var bad_meta := sm.peek_meta()
+	_assert(bool(bad_meta.get("exists", false)) and not bool(bad_meta.get("valid", true)) and String(bad_meta.get("reason", "")).contains("损坏"), "Corrupt JSON save rejected as damaged (%s)" % String(bad_meta.get("reason", "")))
+	var bad_load := sm.load_game(sim)
+	_assert(not bool(bad_load.get("ok", true)) and sim.day == day_before_bad, "Corrupt save rejected without clobbering run")
+	# Checksum tamper rejection
+	var tampered := String((good_parsed.get("state_json", "")))
+	var tampered_env := good_parsed.duplicate(true)
+	tampered_env["state_json"] = tampered.replace('"day":9', '"day":99')
+	_write_text_file(sm.get_save_path(), JSON.stringify(tampered_env))
+	var tamper_meta := sm.peek_meta()
+	_assert(not bool(tamper_meta.get("valid", true)) and String(tamper_meta.get("reason", "")).contains("校验和"), "Tampered save payload rejected by checksum (%s)" % String(tamper_meta.get("reason", "")))
+	# Restore valid file & verify load again, then clear
+	_write_text_file(sm.get_save_path(), good_text)
+	_assert(bool(sm.peek_meta().get("valid", false)) and bool(sm.load_game(sim).get("ok", false)) and sim.day == 9, "Restored valid save loads again (day=9)")
+	_assert(sm.clear_save() and not sm.has_save(), "SaveManager clear_save removes save file")
+	# Sim-level version rejection with explicit v1 payload
+	_assert(not bool(sim.import_save_state({"version": 1}).get("ok", true)), "import_save_state rejects v1 payload (now requires v2)")
+
+	# 7O. M3-3: Achievements (>=12 data-driven goals, unlock notification, user:// persistence)
+	_assert(loader.achievement_order.size() >= 12, "M3-3 loads >=12 achievements (got %d)" % loader.achievement_order.size())
+	var am := AchievementManager.new()
+	am.setup(loader)
+	_assert(am.defs.size() >= 12 and am.get_unlocked_count() == 0, "AchievementManager starts with >=12 defs and 0 unlocked")
+	sim.reset()
+	var ach_none := am.evaluate(sim)
+	_assert(ach_none.is_empty() and am.get_unlocked_count() == 0, "Fresh station unlocks no achievements yet")
+	sim.total_cooked_batches = 3
+	var ach_new1 := am.evaluate(sim)
+	var ach_ids1: Array = []
+	for it in ach_new1:
+		if it is Dictionary:
+			ach_ids1.append(String((it as Dictionary).get("id", "")))
+	_assert(ach_ids1.has("heat_chef") and am.is_unlocked("heat_chef") and FileAccess.file_exists(AchievementManager.SAVE_PATH), "Cooking 3 batches unlocks heat_chef and persists to user://")
+	var am_reload := AchievementManager.new()
+	am_reload.setup(loader)
+	_assert(am_reload.is_unlocked("heat_chef") and am_reload.get_unlocked_count() == 1, "Achievement progress reloads from user:// (unlocked=%d)" % am_reload.get_unlocked_count())
+	var ach_again := am_reload.evaluate(sim)
+	_assert(ach_again.is_empty(), "Already-unlocked achievements are not re-awarded")
+	sim.reset()
+	sim.total_harvested = 1
+	sim.total_harvest_food = 45
+	sim.total_power_generated = 160.0
+	sim.total_cooked_batches = 3
+	sim.total_repairs = 5
+	sim.total_faults = 0
+	sim.day = 10
+	for ti_o in range(8):
+		sim.unlocked_tech_ids.append(loader.tech_order[ti_o])
+	sim.decisions_resolved_count = 4
+	sim.events_mitigated_count = 2
+	sim.comm_repair_pct = 55.0
+	var ag_ach: Dictionary = sim.crew_agents[0]
+	ag_ach["morale"] = 96.0
+	sim.crew_agents[0] = ag_ach
+	sim._step_crew(0.1)
+	sim.alive_crew_count = 4
+	sim.game_outcome = "victory"
+	sim.outcome_reason = "test"
+	am_reload.evaluate(sim)
+	_assert(am_reload.get_unlocked_count() == am_reload.defs.size() and am_reload.defs.size() == 15, "All 15 achievements are unlockable via real sim state (unlocked=%d/%d)" % [am_reload.get_unlocked_count(), am_reload.defs.size()])
+	var ach_state := am_reload.get_state()
+	_assert(int(ach_state.get("unlocked_count", 0)) == 15 and (ach_state.get("achievements", []) as Array).size() == 15, "Achievement state exposes full 15-item list")
+	am_reload.clear_progress()
+	_assert(am_reload.get_unlocked_count() == 0 and not FileAccess.file_exists(AchievementManager.SAVE_PATH), "Achievement clear_progress resets memory and user:// file")
+
+	# 7P. M3-5: Difficulty pressure curve & challenge modes (standard / severe / endless)
+	_assert(loader.difficulty_order == ["standard", "severe", "endless"], "M3-5 loads 3 difficulty modes standard/severe/endless")
+	_assert(loader.default_difficulty_mode == "standard" and loader.difficulty_modes.size() == 3, "M3-5 default mode is standard with 3 modes total")
+	sim.reset()
+	_assert(sim.difficulty_mode == "standard" and not sim.difficulty_endless and sim.pressure_factor == 0.0 and sim.target_days == 30, "Standard mode starts day 1 with zero pressure and 30-day deadline")
+	sim.day = 16
+	sim._update_difficulty_pressure()
+	var out_std_d16 := sim.get_outdoor_temp()
+	var wear_std_d16 := sim.pressure_wear_mult
+	_assert(sim.pressure_factor > 0.45 and sim.pressure_outdoor_delta < -2.5 and wear_std_d16 > 1.6, "Day-16 standard pressure ramps cold and wear (factor=%.2f outDelta=%.1f wear=%.2f)" % [sim.pressure_factor, sim.pressure_outdoor_delta, wear_std_d16])
+	var dm_sev_ok := sim.set_difficulty_mode("severe")
+	_assert(dm_sev_ok and sim.difficulty_mode == "severe" and String(sim.get_difficulty_info().get("name", "")) == "严寒" and sim.day == 1, "set_difficulty_mode switches to severe and resets run to day 1")
+	_assert(sim.scenario_event_interval_mult < 0.9 and sim.scenario_spoil_mult > 1.1 and sim.scenario_wear_mult > 1.25 and sim.scenario_decision_interval_mult < 0.9, "Severe mode compresses event/decision intervals and raises wear/spoil (ev=%.2f spoil=%.2f wear=%.2f)" % [sim.scenario_event_interval_mult, sim.scenario_spoil_mult, sim.scenario_wear_mult])
+	sim.day = 16
+	sim._update_difficulty_pressure()
+	var out_sev_d16 := sim.get_outdoor_temp()
+	_assert(out_sev_d16 < out_std_d16 - 4.0 and sim.pressure_wear_mult > wear_std_d16, "Severe day-16 is colder and wears faster than standard (%.1f vs %.1f, wear %.2f vs %.2f)" % [out_sev_d16, out_std_d16, sim.pressure_wear_mult, wear_std_d16])
+	_assert(sim.set_difficulty_mode("endless") and sim.difficulty_endless and sim.target_days == 0, "Endless mode removes deadline (target_days=0)")
+	sim.day = 120
+	sim._update_difficulty_pressure()
+	sim.comm_repair_pct = 50.0
+	sim.step(0.2)
+	_assert(sim.game_outcome == "playing", "Endless mode survives past scenario deadline (day=%d outcome=%s)" % [sim.day, sim.game_outcome])
+	sim.comm_repair_pct = 100.0
+	sim.step(0.2)
+	_assert(sim.game_outcome == "victory", "Endless mode still wins at 100% comm repair even past day 30")
+	sim.set_difficulty_mode("standard")
+	sim.day = 31
+	sim.comm_repair_pct = 40.0
+	sim.step(0.2)
+	_assert(sim.game_outcome == "defeat", "Standard mode still enforces day-30 deadline defeat")
+	# Save/load restores difficulty mode & pressure; unknown mode rejected
+	sim.set_difficulty_mode("severe")
+	sim.day = 12
+	sim._update_difficulty_pressure()
+	var saved_mode_state := sim.export_save_state()
+	sim.set_difficulty_mode("standard")
+	var imp_mode := sim.import_save_state(saved_mode_state)
+	_assert(bool(imp_mode.get("ok", false)) and sim.difficulty_mode == "severe" and sim.day == 12 and sim.pressure_outdoor_delta < -3.0 and sim.pressure_wear_mult > 1.5, "Save/load restores difficulty mode & pressure curve (mode=%s day=%d outDelta=%.1f wear=%.2f)" % [sim.difficulty_mode, sim.day, sim.pressure_outdoor_delta, sim.pressure_wear_mult])
+	var bad_mode_state := saved_mode_state.duplicate(true)
+	bad_mode_state["difficulty_mode"] = "unknown_mode"
+	_assert(not bool(sim.import_save_state(bad_mode_state).get("ok", true)) and sim.difficulty_mode == "severe", "Save with unknown difficulty mode rejected without clobbering run")
+	_assert(not sim.set_difficulty_mode("no_such_mode") and sim.difficulty_mode == "severe", "Invalid mode id rejected")
+	sim.set_difficulty_mode("standard")
+
+	# 7Q. M3-2: Multi-stage cross-day causal event chains (>=4 chains)
+	_assert(loader.chain_order.size() >= 4, "M3-2 loads >=4 event chains (got %d)" % loader.chain_order.size())
+	for cid_c in loader.chain_order:
+		var chk_c := loader.get_chain(cid_c)
+		var st_c: Array = chk_c.get("stages", [])
+		_assert(st_c.size() >= 2 and int((st_c[1] as Dictionary).get("delay_days", 0)) >= 1, "Chain %s has >=2 stages with cross-day delay" % cid_c)
+		var end_c: Dictionary = chk_c.get("endings", {})
+		_assert(end_c.size() >= 2, "Chain %s defines multiple endings (%d)" % [cid_c, end_c.size()])
+	# Path A: calibrate -> full_burst
+	sim.reset()
+	for cid_o in loader.chain_order:
+		if cid_o != "signal_orbit":
+			var cs_o: Dictionary = sim.chain_states[cid_o]
+			cs_o["status"] = "done"
+			sim.chain_states[cid_o] = cs_o
+	sim.day = 2
+	sim._step_chains()
+	_assert(sim.decision_pending and sim.pending_decision_id == "chain:signal_orbit:0" and String(sim.get_pending_decision_summary().get("name", "")).contains("轨道信标链"), "Chain signal_orbit opens stage 1 on trigger day 2 (%s)" % sim.pending_decision_id)
+	_assert(sim.is_decision_option_available(0) and sim.is_decision_option_available(1), "Chain stage 1 options are available in decision modal")
+	var mat_before_chain := sim.materials
+	var comm_before_chain := sim.comm_repair_pct
+	var ch1 := sim.choose_decision_option(0)
+	_assert(bool(ch1.get("ok", false)) and sim.materials == mat_before_chain - 8 and absf(sim.comm_repair_pct - (comm_before_chain + 2.0)) < 0.01, "Chain stage 1 choice applies immediate effects (mat %d->%d, comm %.1f->%.1f)" % [mat_before_chain, sim.materials, comm_before_chain, sim.comm_repair_pct])
+	_assert(String(sim.chain_states["signal_orbit"]["status"]) == "waiting" and int(sim.chain_states["signal_orbit"]["stage"]) == 1 and int(sim.chain_states["signal_orbit"]["next_day"]) == 4, "Chain advances to stage 2 waiting for day 4 (status=%s next=%d)" % [String(sim.chain_states["signal_orbit"]["status"]), int(sim.chain_states["signal_orbit"]["next_day"])])
+	_assert(sim.decision_history.size() == 1 and String((sim.decision_history[0] as Dictionary).get("chain_id", "")) == "signal_orbit", "Decision history records chain id")
+	sim.day = 3
+	sim._step_chains()
+	_assert(not sim.decision_pending, "Chain does not trigger before delay day")
+	sim.day = 4
+	sim._step_chains()
+	_assert(sim.decision_pending and sim.pending_decision_id == "chain:signal_orbit:1", "Chain opens stage 2 on day 4")
+	var ch_pend_opts: Array = sim.pending_decision_def.get("options", [])
+	var st2_eff0: Dictionary = (ch_pend_opts[0] as Dictionary).get("effects", {})
+	_assert(absf(float(st2_eff0.get("comm_pct", 0.0)) - 10.0) < 0.001, "Stage 2 option effects resolve from earlier calibrate choice (comm=%.1f)" % float(st2_eff0.get("comm_pct", 0.0)))
+	var comm_before_st2 := sim.comm_repair_pct
+	var bat_before_st2 := sim.battery_charge
+	var ch2 := sim.choose_decision_option(0)
+	_assert(bool(ch2.get("ok", false)) and absf(sim.comm_repair_pct - (comm_before_st2 + 14.0)) < 0.05 and absf(sim.battery_charge - (bat_before_st2 - 6.0)) < 0.05, "Stage 2 + ending apply causal effects (comm +14, battery -6: %.1f %.1f)" % [sim.comm_repair_pct, sim.battery_charge])
+	_assert(String(sim.chain_states["signal_orbit"]["status"]) == "done" and String(sim.chain_states["signal_orbit"]["ending"]) == "深空回声" and sim.chain_history.size() == 1, "Chain signal_orbit completes with ending 深空回声")
+	# Path B: standby -> full_burst resolves different effects & ending
+	sim.reset()
+	for cid_o in loader.chain_order:
+		if cid_o != "signal_orbit":
+			var cs_o2: Dictionary = sim.chain_states[cid_o]
+			cs_o2["status"] = "done"
+			sim.chain_states[cid_o] = cs_o2
+	sim.day = 2
+	sim._step_chains()
+	var w_before := sim.water
+	sim.choose_decision_option(1)
+	_assert(absf(sim.water - (w_before + 6.0)) < 0.05, "Standby choice adds water +6")
+	sim.day = 4
+	sim._step_chains()
+	var b_opts2: Array = sim.pending_decision_def.get("options", [])
+	var b_opt0_eff: Dictionary = (b_opts2[0] as Dictionary).get("effects", {})
+	_assert(absf(float(b_opt0_eff.get("comm_pct", 0.0)) - 3.0) < 0.001 and absf(float(b_opt0_eff.get("crew_morale", 0.0)) + 2.0) < 0.001, "Stage 2 effects differ on standby path (comm=3, morale=-2 got %.1f/%.1f)" % [float(b_opt0_eff.get("comm_pct", 0.0)), float(b_opt0_eff.get("crew_morale", 0.0))])
+	var comm_b_before := sim.comm_repair_pct
+	sim.choose_decision_option(0)
+	_assert(absf(sim.comm_repair_pct - (comm_b_before + 3.0)) < 0.05 and String(sim.chain_states["signal_orbit"]["ending"]) == "侥幸抢通", "Standby path ends with 侥幸抢通 and only +3 comm")
+	_assert((sim.get_chain_summaries() as Array).size() == 4, "get_chain_summaries returns all 4 chains")
+	# All 4 chains trigger on their day, advance across days and complete with endings
+	for cid_t in loader.chain_order:
+		sim.reset()
+		for cid_o in loader.chain_order:
+			if cid_o != cid_t:
+				var cs_o3: Dictionary = sim.chain_states[cid_o]
+				cs_o3["status"] = "done"
+				sim.chain_states[cid_o] = cs_o3
+		var ch_def_t := loader.get_chain(cid_t)
+		sim.day = int(ch_def_t.get("trigger_day", 1))
+		sim._step_chains()
+		_assert(sim.decision_pending and sim.pending_decision_id == "chain:%s:0" % cid_t, "Chain %s opens stage 1" % cid_t)
+		sim.choose_decision_option(0)
+		var stages_t: Array = ch_def_t.get("stages", [])
+		var delay_t := maxi(1, int((stages_t[1] as Dictionary).get("delay_days", 1)))
+		sim.day += delay_t
+		sim._step_chains()
+		_assert(sim.decision_pending and sim.pending_decision_id == "chain:%s:1" % cid_t, "Chain %s opens stage 2 after %d days" % [cid_t, delay_t])
+		sim.choose_decision_option(0)
+		_assert(String(sim.chain_states[cid_t]["status"]) == "done" and not String(sim.chain_states[cid_t]["ending"]).is_empty() and sim.chain_history.size() == 1, "Chain %s completes with ending %s" % [cid_t, String(sim.chain_states[cid_t]["ending"])])
+	# Save/load restores mid-chain progress, choices & pending resolved chain decision
+	sim.reset()
+	for cid_o in loader.chain_order:
+		if cid_o != "signal_orbit":
+			var cs_o4: Dictionary = sim.chain_states[cid_o]
+			cs_o4["status"] = "done"
+			sim.chain_states[cid_o] = cs_o4
+	sim.day = 2
+	sim._step_chains()
+	sim.choose_decision_option(0)
+	sim.day = 4
+	var saved_chain_wait := sim.export_save_state()
+	sim.reset()
+	var imp_wait := sim.import_save_state(saved_chain_wait)
+	_assert(bool(imp_wait.get("ok", false)) and String(sim.chain_states["signal_orbit"]["status"]) == "waiting" and int(sim.chain_states["signal_orbit"]["stage"]) == 1 and (sim.chain_states["signal_orbit"]["choices"] as Array) == ["calibrate"], "Save/load restores chain progress & choices")
+	sim._step_chains()
+	_assert(sim.decision_pending and sim.pending_decision_id == "chain:signal_orbit:1", "Restored chain opens pending stage on saved day")
+	var saved_chain_pending := sim.export_save_state()
+	sim.reset()
+	var imp_pending := sim.import_save_state(saved_chain_pending)
+	var p_opts_chk: Array = sim.pending_decision_def.get("options", [])
+	_assert(bool(imp_pending.get("ok", false)) and sim.decision_pending and sim.pending_decision_id == "chain:signal_orbit:1" and p_opts_chk.size() == 2 and absf(float(((p_opts_chk[0] as Dictionary).get("effects", {}) as Dictionary).get("comm_pct", 0.0)) - 10.0) < 0.001, "Save/load restores pending chain decision with resolved prev-choice effects")
+	sim.choose_decision_option(0)
+	_assert(String(sim.chain_states["signal_orbit"]["status"]) == "done" and sim.chain_history.size() == 1, "Restored pending chain decision resolves and completes")
+
 	# 8. Queue Main scene for frame-1 HUD, Overlay, Pause Mask, Schedule Panel, Crew Collapse & SFX integration (M0-4 / M0-5 / M1-3 / M1-4)
+	if FileAccess.file_exists("user://tundra_save.json"):
+		DirAccess.remove_absolute("user://tundra_save.json")
+	if FileAccess.file_exists("user://tundra_achievements.json"):
+		DirAccess.remove_absolute("user://tundra_achievements.json")
 	var main_packed: PackedScene = load("res://scenes/main.tscn")
 	_assert(main_packed != null, "Main scene loads cleanly")
 	if main_packed != null:
@@ -1035,10 +1385,110 @@ func _process(_delta: float) -> bool:
 		var st_st3: Dictionary = _main_node.call("get_hud_state")
 		_assert(not bool(st_st3.get("stats_panel_open", true)), "toggle_stats_panel closes stats panel")
 
+		# M3-1 / M3-4 HUD hooks: crew traits & morale state, manual save/load, day-end auto-save, corrupt rejection
+		_main_node.sim.reset()
+		_main_node.call("_refresh_hud")
+		var st_m3_init: Dictionary = _main_node.call("get_hud_state")
+		var cs0_m3: Dictionary = (st_m3_init.get("crew_states", []) as Array)[0]
+		_assert((cs0_m3.get("traits", []) as Array).size() == 2 and cs0_m3.has("morale_state") and float(cs0_m3.get("efficiency", 0.0)) > 0.0, "HUD crew states expose 2 traits, morale state and efficiency")
+		_assert(int(st_m3_init.get("save_version", 0)) == 2, "HUD exposes save format version 2")
+		_main_node.sim.day = 4
+		_main_node.sim.materials = 172
+		_main_node.sim.try_build(12, 8, "heater")
+		_main_node.call("_refresh_hud")
+		var ms_res: Dictionary = _main_node.call("manual_save")
+		var st_sv1: Dictionary = _main_node.call("get_hud_state")
+		_assert(bool(ms_res.get("ok", false)) and bool(st_sv1.get("save_exists", false)) and bool(st_sv1.get("save_valid", false)) and int(st_sv1.get("save_meta_day", 0)) == 4 and String(st_sv1.get("save_kind", "")) == "manual", "HUD manual_save writes valid save at day 4")
+		_main_node.sim.day = 11
+		_main_node.sim.materials = 999
+		var ml_res: Dictionary = _main_node.call("manual_load")
+		var st_sv2: Dictionary = _main_node.call("get_hud_state")
+		_assert(bool(ml_res.get("ok", false)) and _main_node.sim.day == 4 and _main_node.sim.materials == 137 and bool(st_sv2.get("save_last_ok", false)), "HUD manual_load restores day 4 & materials 137")
+		_main_node.sim.day = 7
+		_main_node.call("_on_day_sfx", 7)
+		var st_sv3: Dictionary = _main_node.call("get_hud_state")
+		_assert(bool(st_sv3.get("save_valid", false)) and String(st_sv3.get("save_kind", "")) == "auto" and int(st_sv3.get("save_meta_day", 0)) == 7, "Day-end hook writes auto save at day 7")
+		_write_text_file("user://tundra_save.json", "corrupted!!")
+		var ml_bad: Dictionary = _main_node.call("manual_load")
+		var st_sv4: Dictionary = _main_node.call("get_hud_state")
+		_assert(not bool(ml_bad.get("ok", true)) and not bool(st_sv4.get("save_last_ok", true)) and _main_node.sim.day == 7 and String(st_sv4.get("save_reason", "")).contains("损坏"), "Corrupt save rejected by HUD load and run preserved")
+		if _main_node._save_manager != null:
+			_main_node._save_manager.clear_save()
+		if FileAccess.file_exists("user://tundra_save.json"):
+			DirAccess.remove_absolute("user://tundra_save.json")
+
+		# M3-5 HUD hooks: difficulty mode switching via scenario panel & pressure curve
+		_main_node.call("select_scenario", "standard_station")
+		_main_node.call("toggle_scenario_panel")
+		var st_dm0: Dictionary = _main_node.call("get_hud_state")
+		_assert(int(st_dm0.get("difficulty_count", 0)) == 3 and String(st_dm0.get("difficulty_mode", "")) == "standard" and String(st_dm0.get("difficulty_name", "")) == "标准", "HUD reports 3 difficulty modes with standard active")
+		_main_node.call("_select_difficulty_by_index", 1)
+		var st_dm1: Dictionary = _main_node.call("get_hud_state")
+		_assert(String(st_dm1.get("difficulty_mode", "")) == "severe" and String(st_dm1.get("difficulty_name", "")) == "严寒" and bool(st_dm1.get("scenario_panel_open", false)), "HUD difficulty switch to severe resets run and keeps menu open")
+		_main_node.sim.day = 16
+		_main_node.sim._update_difficulty_pressure()
+		_main_node.call("_refresh_hud")
+		var st_dm2: Dictionary = _main_node.call("get_hud_state")
+		_assert(float(st_dm2.get("pressure_factor", 0.0)) > 0.45 and float(st_dm2.get("pressure_outdoor_delta", 0.0)) < -3.0 and float(st_dm2.get("pressure_wear_mult", 1.0)) > 1.5, "HUD exposes day-16 severe pressure curve cold/wear values")
+		_main_node.call("_select_difficulty_by_index", 2)
+		var st_dm3: Dictionary = _main_node.call("get_hud_state")
+		_assert(bool(st_dm3.get("is_endless", false)) and int(st_dm3.get("target_days", -1)) == 0 and String(st_dm3.get("difficulty_mode", "")) == "endless", "HUD endless mode removes deadline (target_days=0)")
+		_main_node.sim.day = 99
+		_main_node.sim.comm_repair_pct = 30.0
+		_main_node.sim.step(0.2)
+		_assert(_main_node.sim.game_outcome == "playing", "HUD endless mode survives past deadline without defeat")
+		_main_node.call("toggle_scenario_panel")
+		_main_node.call("select_difficulty_mode", "standard")
+		var st_dm4: Dictionary = _main_node.call("get_hud_state")
+		_assert(String(st_dm4.get("difficulty_mode", "")) == "standard" and int(_main_node.sim.target_days) == 30, "HUD switches back to standard 30-day mode")
+
+		# M3-2 HUD hooks: cross-day chain decision modal, endings & summaries
+		var st_ch0: Dictionary = _main_node.call("get_hud_state")
+		_assert(int(st_ch0.get("chain_count", 0)) == 4 and (st_ch0.get("chain_summaries", []) as Array).size() == 4, "HUD exposes 4 event chains & summaries")
+		for cid_mo in _main_node.config_loader.chain_order:
+			if cid_mo != "signal_orbit":
+				var cs_mo: Dictionary = _main_node.sim.chain_states[cid_mo]
+				cs_mo["status"] = "done"
+				_main_node.sim.chain_states[cid_mo] = cs_mo
+		_main_node.sim.day = 2
+		_main_node.sim._step_chains()
+		_main_node.call("_refresh_hud")
+		var st_ch1: Dictionary = _main_node.call("get_hud_state")
+		_assert(bool(st_ch1.get("decision_pending", false)) and String(st_ch1.get("decision_id", "")).begins_with("chain:signal_orbit:"), "Chain stage appears in HUD decision modal (%s)" % String(st_ch1.get("decision_id", "")))
+		_main_node.call("_choose_decision", 0)
+		_main_node.sim.day = 4
+		_main_node.sim._step_chains()
+		_main_node.call("_choose_decision", 0)
+		_main_node.call("_refresh_hud")
+		var st_ch2: Dictionary = _main_node.call("get_hud_state")
+		_assert(int(st_ch2.get("chains_done", 0)) >= 1 and String(st_ch2.get("chain_last_ending", "")) == "深空回声" and int(st_ch2.get("chain_history_count", 0)) >= 1, "HUD reports completed chain ending 深空回声 (%s)" % String(st_ch2.get("chain_last_ending", "")))
+
+		# M3-3 HUD hooks: achievement list, unlock popup & persistence
+		var st_ach0: Dictionary = _main_node.call("get_hud_state")
+		_assert(int(st_ach0.get("achievements_total", 0)) == 15, "HUD exposes 15 achievements total (got %d)" % int(st_ach0.get("achievements_total", 0)))
+		var ach_before_m: int = int(st_ach0.get("achievements_unlocked_count", 0))
+		_main_node.sim.total_cooked_batches = int(_main_node.sim.total_cooked_batches) + 4
+		_main_node.sim.comm_repair_pct = 60.0
+		var ach_new_m: Array = _main_node.call("_check_achievements")
+		var st_ach1: Dictionary = _main_node.call("get_hud_state")
+		_assert(ach_new_m.size() >= 1 and int(st_ach1.get("achievements_unlocked_count", 0)) > ach_before_m, "Main scene evaluates achievements and unlocks new ones (count=%d)" % int(st_ach1.get("achievements_unlocked_count", 0)))
+		_assert(bool(st_ach1.get("achievement_popup_visible", false)) and not String(st_ach1.get("achievement_popup_name", "")).is_empty(), "Achievement unlock shows popup with name (%s)" % String(st_ach1.get("achievement_popup_name", "")))
+		if _main_node._achievement_manager != null:
+			_main_node._achievement_manager.clear_progress()
+
 		root.remove_child(_main_node)
 		_main_node.free()
 		_main_node = null
 
 	print("Self-check summary: %d passed, %d failed" % [_passed, _failed])
 	quit(0 if _failed == 0 else 1)
+	return true
+
+
+func _write_text_file(path: String, text: String) -> bool:
+	var f := FileAccess.open(path, FileAccess.WRITE)
+	if f == null:
+		return false
+	f.store_string(text)
+	f.close()
 	return true

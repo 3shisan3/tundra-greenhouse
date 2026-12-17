@@ -4,7 +4,12 @@
     "width": 22,
     "height": 14,
     "tile_size": 64,
-    "indoor_rect": [3, 2, 16, 10]
+    "indoor_rect": [
+      3,
+      2,
+      16,
+      10
+    ]
   },
   "starting_resources": {
     "materials": 180,
@@ -17,21 +22,61 @@
     "target_days": 30,
     "slot_duration_sec": 18.0,
     "slots": [
-      { "id": "dawn", "name": "清晨", "outdoor_temp": -22.0, "ambient_light": 28.0, "tint": [0.76, 0.86, 0.98] },
-      { "id": "day", "name": "白昼", "outdoor_temp": -16.0, "ambient_light": 46.0, "tint": [0.92, 0.96, 1.0] },
-      { "id": "dusk", "name": "黄昏", "outdoor_temp": -25.0, "ambient_light": 20.0, "tint": [0.85, 0.74, 0.88] },
-      { "id": "night", "name": "寒夜", "outdoor_temp": -34.0, "ambient_light": 6.0, "tint": [0.52, 0.64, 0.84] }
+      {
+        "id": "dawn",
+        "name": "清晨",
+        "outdoor_temp": -22.0,
+        "ambient_light": 28.0,
+        "tint": [
+          0.76,
+          0.86,
+          0.98
+        ]
+      },
+      {
+        "id": "day",
+        "name": "白昼",
+        "outdoor_temp": -16.0,
+        "ambient_light": 46.0,
+        "tint": [
+          0.92,
+          0.96,
+          1.0
+        ]
+      },
+      {
+        "id": "dusk",
+        "name": "黄昏",
+        "outdoor_temp": -25.0,
+        "ambient_light": 20.0,
+        "tint": [
+          0.85,
+          0.74,
+          0.88
+        ]
+      },
+      {
+        "id": "night",
+        "name": "寒夜",
+        "outdoor_temp": -34.0,
+        "ambient_light": 6.0,
+        "tint": [
+          0.52,
+          0.64,
+          0.84
+        ]
+      }
     ]
   },
   "thermal": {
     "step_interval_sec": 0.25,
     "diffusion_rate": 0.16,
-    "outdoor_leak_rate": 0.018,
-    "wall_leak_rate": 0.025,
+    "outdoor_leak_rate": 0.011,
+    "wall_leak_rate": 0.016,
     "window_leak_mult": 2.25,
     "airlock_leak_mult": 2.65,
-    "night_temp_drop": 10.0,
-    "night_leak_bonus": 0.50,
+    "night_temp_drop": 8.0,
+    "night_leak_bonus": 0.4,
     "peak_heater_heat_mult": 1.38,
     "peak_heater_power_mult": 1.45,
     "peak_auto_temp_threshold": -30.0,
@@ -41,11 +86,48 @@
     "max_temp": 42.0
   },
   "wall_windows": [
-    [7, 1], [8, 1], [13, 1], [14, 1],
-    [7, 12], [8, 12], [13, 12], [14, 12]
+    [
+      7,
+      1
+    ],
+    [
+      8,
+      1
+    ],
+    [
+      13,
+      1
+    ],
+    [
+      14,
+      1
+    ],
+    [
+      7,
+      12
+    ],
+    [
+      8,
+      12
+    ],
+    [
+      13,
+      12
+    ],
+    [
+      14,
+      12
+    ]
   ],
   "wall_airlocks": [
-    [2, 6], [19, 6]
+    [
+      2,
+      6
+    ],
+    [
+      19,
+      6
+    ]
   ],
   "food_rules": {
     "cook_raw_cost": 2,
@@ -85,21 +167,115 @@
     "farm_tend_bonus": 0.35
   },
   "fixed_facilities": [
-    { "id": "reactor", "x": 4, "y": 6 },
-    { "id": "kitchen_hub", "x": 4, "y": 4 },
-    { "id": "comm_tower", "x": 17, "y": 6 }
+    {
+      "id": "reactor",
+      "x": 4,
+      "y": 6
+    },
+    {
+      "id": "kitchen_hub",
+      "x": 4,
+      "y": 4
+    },
+    {
+      "id": "comm_tower",
+      "x": 17,
+      "y": 6
+    }
   ],
   "starter_modules": [
-    { "id": "heater", "x": 8, "y": 6 },
-    { "id": "grow_lamp", "x": 10, "y": 5 },
-    { "id": "planter", "x": 9, "y": 5, "crop": "frost_sprout", "progress": 0.45 },
-    { "id": "planter", "x": 11, "y": 5, "crop": "tundra_potato", "progress": 0.28 },
-    { "id": "planter", "x": 10, "y": 6, "crop": "frost_sprout", "progress": 0.72 },
-    { "id": "battery", "x": 5, "y": 9 },
-    { "id": "rest_pod", "x": 15, "y": 3 }
+    {
+      "id": "heater",
+      "x": 8,
+      "y": 6
+    },
+    {
+      "id": "grow_lamp",
+      "x": 10,
+      "y": 5
+    },
+    {
+      "id": "planter",
+      "x": 9,
+      "y": 5,
+      "crop": "frost_sprout",
+      "progress": 0.45
+    },
+    {
+      "id": "planter",
+      "x": 11,
+      "y": 5,
+      "crop": "tundra_potato",
+      "progress": 0.28
+    },
+    {
+      "id": "planter",
+      "x": 10,
+      "y": 6,
+      "crop": "frost_sprout",
+      "progress": 0.72
+    },
+    {
+      "id": "battery",
+      "x": 5,
+      "y": 9
+    },
+    {
+      "id": "rest_pod",
+      "x": 15,
+      "y": 3
+    }
   ],
   "decor_rocks": [
-    [1, 1, 0], [0, 5, 1], [1, 11, 2], [20, 2, 1], [21, 8, 0],
-    [19, 13, 2], [7, 0, 1], [14, 0, 0], [6, 13, 2], [15, 13, 1]
+    [
+      1,
+      1,
+      0
+    ],
+    [
+      0,
+      5,
+      1
+    ],
+    [
+      1,
+      11,
+      2
+    ],
+    [
+      20,
+      2,
+      1
+    ],
+    [
+      21,
+      8,
+      0
+    ],
+    [
+      19,
+      13,
+      2
+    ],
+    [
+      7,
+      0,
+      1
+    ],
+    [
+      14,
+      0,
+      0
+    ],
+    [
+      6,
+      13,
+      2
+    ],
+    [
+      15,
+      13,
+      1
+    ]
   ]
 }

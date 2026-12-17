@@ -151,6 +151,22 @@ def main() -> int:
                 assert_check(int(st_init.get("fresh_lots_count", 0)) >= 2, f"Fresh food lots initialized (got {st_init.get('fresh_lots_count')})", results)
                 assert_check(int(st_init.get("event_total", 0)) >= 20 and int(st_init.get("decision_event_count", 0)) >= 17, f"M2-3 event library >=20 with >=17 branch decision events (total={st_init.get('event_total')}, decisions={st_init.get('decision_event_count')})", results)
                 assert_check(st_init.get("scenario_id") == "standard_station" and int(st_init.get("scenario_count", 0)) == 3 and int(st_init.get("scenario_days", 0)) == 30 and int(st_init.get("grid_width", 0)) == 22 and int(st_init.get("grid_height", 0)) == 14, f"M2-4 default scenario standard_station 30d 22x14 (id={st_init.get('scenario_id')}, count={st_init.get('scenario_count')}, days={st_init.get('scenario_days')}, grid={st_init.get('grid_width')}x{st_init.get('grid_height')})", results)
+                cstates_init = st_init.get("crew_states", [])
+                assert_check(
+                    len(cstates_init) == 4 and all(len(cs.get("traits", [])) == 2 and cs.get("morale_state") in ("normal", "encouraged", "breakdown") and float(cs.get("efficiency", 0.0)) > 0.0 for cs in cstates_init),
+                    f"M3-1 all 4 crew expose 2 traits, morale state and efficiency ({[cs.get('traits') for cs in cstates_init]})",
+                    results,
+                )
+                assert_check(
+                    int(st_init.get("achievements_total", 0)) >= 12 and int(st_init.get("save_version", 0)) == 2,
+                    f"M3-3/M3-4 HUD exposes {st_init.get('achievements_total')} achievements and save format v{st_init.get('save_version')}",
+                    results,
+                )
+                assert_check(
+                    int(st_init.get("chain_count", 0)) >= 4 and len(st_init.get("chain_summaries", [])) == int(st_init.get("chain_count", 0)),
+                    f"M3-2 {st_init.get('chain_count')} cross-day event chains loaded and exposed",
+                    results,
+                )
 
                 # Capture clean main evidence screenshot
                 page.screenshot(path=str(shot_path))
@@ -476,6 +492,37 @@ def main() -> int:
                     results,
                 )
 
+                # 5D2. M3-5 challenge modes (severe / endless / standard) via scenario panel keys 4/5/6
+                page.keyboard.press("KeyN")
+                page.wait_for_timeout(250)
+                page.keyboard.press("Digit5")
+                page.wait_for_timeout(350)
+                st_dm_sev = get_state(page)
+                assert_check(
+                    st_dm_sev.get("difficulty_mode") == "severe" and st_dm_sev.get("difficulty_name") == "严寒" and int(st_dm_sev.get("difficulty_count", 0)) == 3 and float(st_dm_sev.get("outdoor_temp", 0.0)) < float(st_sc_back.get("outdoor_temp", 0.0)) - 3.5,
+                    f"Digit5 switches challenge mode to 严寒 with colder outdoor temp (mode={st_dm_sev.get('difficulty_mode')}, outdoor {st_sc_back.get('outdoor_temp')} -> {st_dm_sev.get('outdoor_temp')}℃)",
+                    results,
+                )
+                page.keyboard.press("Digit6")
+                page.wait_for_timeout(350)
+                st_dm_end = get_state(page)
+                assert_check(
+                    st_dm_end.get("difficulty_mode") == "endless" and st_dm_end.get("is_endless") is True and int(st_dm_end.get("target_days", -1)) == 0,
+                    f"Digit6 switches to 无尽 mode with no deadline (mode={st_dm_end.get('difficulty_mode')}, target_days={st_dm_end.get('target_days')})",
+                    results,
+                )
+                page.keyboard.press("Digit4")
+                page.wait_for_timeout(350)
+                st_dm_std = get_state(page)
+                assert_check(
+                    st_dm_std.get("difficulty_mode") == "standard" and st_dm_std.get("is_endless") is False and int(st_dm_std.get("target_days", 0)) == 30 and "pressure_factor" in st_dm_std,
+                    f"Digit4 switches back to 标准 mode with 30-day deadline and pressure telemetry (mode={st_dm_std.get('difficulty_mode')}, target_days={st_dm_std.get('target_days')})",
+                    results,
+                )
+                page.keyboard.press("Escape")
+                page.wait_for_timeout(250)
+                assert_check(get_state(page).get("scenario_panel_open") is False, "Escape closes scenario/difficulty menu", results)
+
                 # 5E. M2-5 4-branch tech tree panel (Y) & live unlock via branch hotkeys
                 st_tk_init = get_state(page)
                 assert_check(
@@ -512,6 +559,19 @@ def main() -> int:
                 page.keyboard.press("KeyY")
                 page.wait_for_timeout(250)
                 assert_check(get_state(page).get("tech_panel_open") is False, "KeyY closes tech tree panel", results)
+                page.wait_for_timeout(800)
+                st_ach_tech = get_state(page)
+                ach_ids_tech = list(st_ach_tech.get("achievements_unlocked_ids", []))
+                assert_check(
+                    "tech_seeker" in ach_ids_tech and int(st_ach_tech.get("achievements_unlocked_count", 0)) >= 1,
+                    f"M3-3 unlocking 2 techs unlocks tech_seeker achievement (unlocked={ach_ids_tech})",
+                    results,
+                )
+                assert_check(
+                    bool(st_ach_tech.get("achievement_popup_visible", False)) and bool(st_ach_tech.get("achievement_popup_name", "")),
+                    f"M3-3 achievement unlock popup is visible ({st_ach_tech.get('achievement_popup_name')})",
+                    results,
+                )
 
                 # 5F. M2-6 operations statistics & trend panel (P) with live sampling
                 page.keyboard.press("KeyP")
@@ -580,6 +640,80 @@ def main() -> int:
                         f"Continuous {soak_elapsed:.1f}s soak alive (sim {sim_t0:.1f}s -> {sim_t1:.1f}s, frames +{f1 - f0}, day={st_soak_end.get('day')}, comm={st_soak_end.get('comm_pct')}%, crew={st_soak_end.get('crew_alive')}/4)",
                         results,
                     )
+
+                # 7. M3-4 manual save / load / corruption-free reload persistence via Web user://
+                print("Running M3-4 save/load + page reload persistence checks...")
+                page.keyboard.press("Escape")
+                page.wait_for_timeout(200)
+                st_pre_zs = get_state(page)
+                built_pre = int(st_pre_zs.get("built_module_count", 0))
+                page.keyboard.press("Digit3")
+                page.wait_for_timeout(200)
+                page.mouse.move(in_x, in_y)
+                page.wait_for_timeout(200)
+                page.mouse.click(in_x, in_y)
+                page.wait_for_timeout(350)
+                st_built_zs = get_state(page)
+                assert_check(
+                    int(st_built_zs.get("built_module_count", 0)) == built_pre + 1,
+                    f"Building heater at (12,8) for save test increases built modules ({built_pre} -> {st_built_zs.get('built_module_count')})",
+                    results,
+                )
+                page.keyboard.press("Escape")
+                page.wait_for_timeout(150)
+                page.keyboard.press("KeyZ")
+                page.wait_for_timeout(500)
+                st_saved = get_state(page)
+                assert_check(
+                    st_saved.get("save_exists") is True and st_saved.get("save_valid") is True and st_saved.get("save_kind") == "manual" and int(st_saved.get("save_meta_day", 0)) == int(st_saved.get("day", -1)) and bool(st_saved.get("save_last_ok", False)),
+                    f"KeyZ manual-saves to Web user:// (day={st_saved.get('day')}, meta_day={st_saved.get('save_meta_day')}, kind={st_saved.get('save_kind')}, built={st_saved.get('built_module_count')})",
+                    results,
+                )
+                saved_day = int(st_saved.get("day", 0))
+                saved_built = int(st_saved.get("built_module_count", 0))
+                saved_sim_sec = float(st_saved.get("sim_seconds", 0.0))
+                # mutate after save: demolish the heater at (12,8)
+                page.keyboard.press("KeyX")
+                page.wait_for_timeout(200)
+                page.mouse.move(in_x, in_y)
+                page.wait_for_timeout(200)
+                page.mouse.click(in_x, in_y)
+                page.wait_for_timeout(350)
+                st_demo_zs = get_state(page)
+                assert_check(
+                    int(st_demo_zs.get("built_module_count", 0)) == saved_built - 1,
+                    f"Demolishing after save changes built modules ({saved_built} -> {st_demo_zs.get('built_module_count')})",
+                    results,
+                )
+                page.keyboard.press("Escape")
+                page.wait_for_timeout(150)
+                page.keyboard.press("F9")
+                page.wait_for_timeout(500)
+                st_loaded = get_state(page)
+                assert_check(
+                    bool(st_loaded.get("save_last_ok", False)) and int(st_loaded.get("built_module_count", -1)) == saved_built and int(st_loaded.get("day", -1)) == saved_day,
+                    f"F9 loads manual save and restores grid & day (built={st_loaded.get('built_module_count')}/{saved_built}, day={st_loaded.get('day')}/{saved_day})",
+                    results,
+                )
+                st_before_reload = get_state(page)
+                ach_before_reload = int(st_before_reload.get("achievements_unlocked_count", 0))
+                ach_ids_before = list(st_before_reload.get("achievements_unlocked_ids", []))
+                page.wait_for_timeout(900)
+                page.reload(wait_until="domcontentloaded")
+                page.wait_for_function("() => !document.getElementById('status')", timeout=30000)
+                page.wait_for_function("() => window.__tundraState && window.__tundraState.ready === true", timeout=15000)
+                page.wait_for_timeout(600)
+                st_reloaded = get_state(page)
+                assert_check(
+                    st_reloaded.get("save_loaded_on_start") is True and int(st_reloaded.get("built_module_count", 0)) == saved_built and float(st_reloaded.get("sim_seconds", 0.0)) >= saved_sim_sec - 2.0 and int(st_reloaded.get("day", 0)) >= saved_day,
+                    f"Page reload auto-restores user:// save (loaded={st_reloaded.get('save_loaded_on_start')}, built={st_reloaded.get('built_module_count')}/{saved_built}, sim={st_reloaded.get('sim_seconds')}/{saved_sim_sec:.1f}s, day={st_reloaded.get('day')}/{saved_day})",
+                    results,
+                )
+                assert_check(
+                    int(st_reloaded.get("achievements_unlocked_count", 0)) == ach_before_reload and int(st_reloaded.get("achievements_unlocked_count", 0)) >= 2 and all(aid in list(st_reloaded.get("achievements_unlocked_ids", [])) for aid in ach_ids_before),
+                    f"Page reload keeps unlocked achievements persisted in user:// (count={st_reloaded.get('achievements_unlocked_count')}, ids={st_reloaded.get('achievements_unlocked_ids')})",
+                    results,
+                )
 
             finally:
                 browser.close()

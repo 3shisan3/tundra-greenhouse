@@ -17,6 +17,9 @@ signal decision_offered(event_id: String, title: String, desc: String, options: 
 signal decision_resolved(event_id: String, option_label: String, summary: String)
 signal scenario_changed(scenario_id: String, scenario_name: String)
 signal tech_unlocked(tech_id: String, tech_name: String)
+signal crew_morale_changed(crew_idx: int, crew_name: String, new_state: String)
+signal chain_progressed(chain_id: String, chain_name: String, summary: String)
+signal chain_completed(chain_id: String, chain_name: String, ending_title: String, ending_desc: String)
 
 const DUTY_ORDER: Array[String] = ["farm", "cook", "repair", "comm", "rest"]
 const DUTY_NAMES := {
@@ -26,6 +29,14 @@ const DUTY_NAMES := {
 	"comm": "通讯",
 	"rest": "休整",
 }
+const SAVE_VERSION: int = 2
+const MORALE_STATE_LABELS := {
+	"normal": "稳定",
+	"encouraged": "鼓舞",
+	"breakdown": "崩溃",
+}
+const MORALE_BREAKDOWN_THRESHOLD: float = 18.0
+const MORALE_ENCOURAGED_THRESHOLD: float = 85.0
 const PEAK_MODE_ORDER: Array[String] = ["auto", "boost", "eco"]
 const PEAK_MODE_NAMES := {
 	"auto": "智能渡峰",
@@ -116,6 +127,23 @@ var scenario_event_interval_mult: float = 1.0
 var scenario_decision_interval_mult: float = 1.0
 var scenario_spoil_mult: float = 1.0
 
+# M3-5 Difficulty pressure curve & challenge modes
+var difficulty_mode: String = "standard"
+var difficulty_endless: bool = false
+var difficulty_outdoor_delta: float = 0.0
+var difficulty_night_drop_per_day: float = 0.12
+var difficulty_outdoor_drop_per_day: float = 0.22
+var difficulty_wear_mult: float = 1.0
+var difficulty_wear_per_day: float = 0.05
+var difficulty_event_mult: float = 1.0
+var difficulty_spoil_mult: float = 1.0
+var difficulty_max_pressure_days: float = 30.0
+var pressure_days: float = 0.0
+var pressure_outdoor_delta: float = 0.0
+var pressure_night_delta: float = 0.0
+var pressure_wear_mult: float = 1.0
+var pressure_factor: float = 0.0
+
 # M2-3 Decision events with branch choices & ongoing effects
 var decision_timer: float = 30.0
 var decision_first_sec: float = 30.0
@@ -125,6 +153,8 @@ var pending_decision_id: String = ""
 var pending_decision_def: Dictionary = {}
 var used_decision_ids: Array[String] = []
 var decision_history: Array[Dictionary] = []
+var chain_states: Dictionary = {}
+var chain_history: Array[Dictionary] = []
 var active_modifiers: Array[Dictionary] = []
 var decision_triggered_count: int = 0
 var decisions_resolved_count: int = 0
@@ -193,13 +223,26 @@ func reset() -> void:
 		eff_cfg = config_loader.config
 	var sc_def := config_loader.get_scenario(current_scenario_id)
 	var sc_mods: Dictionary = sc_def.get("modifiers", {}) if not sc_def.is_empty() else {}
-	scenario_outdoor_temp_delta = float(sc_mods.get("outdoor_temp_delta", 0.0))
+	var dmode := config_loader.get_difficulty_mode(difficulty_mode)
+	if dmode.is_empty():
+		difficulty_mode = config_loader.default_difficulty_mode if not config_loader.difficulty_modes.is_empty() else "standard"
+		dmode = config_loader.get_difficulty_mode(difficulty_mode)
+	difficulty_endless = bool(dmode.get("endless", false))
+	difficulty_outdoor_delta = float(dmode.get("outdoor_temp_delta", 0.0))
+	difficulty_night_drop_per_day = float(dmode.get("night_drop_per_day", 0.12))
+	difficulty_outdoor_drop_per_day = float(dmode.get("outdoor_drop_per_day", 0.22))
+	difficulty_wear_mult = float(dmode.get("wear_mult", 1.0))
+	difficulty_wear_per_day = float(dmode.get("wear_per_day", 0.05))
+	difficulty_event_mult = float(dmode.get("event_interval_mult", 1.0))
+	difficulty_spoil_mult = float(dmode.get("spoil_mult", 1.0))
+	difficulty_max_pressure_days = maxf(1.0, float(dmode.get("max_pressure_days", 30.0)))
+	scenario_outdoor_temp_delta = float(sc_mods.get("outdoor_temp_delta", 0.0)) + difficulty_outdoor_delta
 	scenario_night_temp_drop_delta = float(sc_mods.get("night_temp_drop_delta", 0.0))
 	scenario_wall_leak_mult = float(sc_mods.get("wall_leak_mult", 1.0))
-	scenario_wear_mult = float(sc_mods.get("wear_mult", 1.0))
-	scenario_event_interval_mult = float(sc_mods.get("event_interval_mult", 1.0))
-	scenario_decision_interval_mult = float(sc_mods.get("decision_interval_mult", 1.0))
-	scenario_spoil_mult = float(sc_mods.get("spoil_mult", 1.0))
+	scenario_wear_mult = float(sc_mods.get("wear_mult", 1.0)) * difficulty_wear_mult
+	scenario_event_interval_mult = float(sc_mods.get("event_interval_mult", 1.0)) * difficulty_event_mult
+	scenario_decision_interval_mult = float(sc_mods.get("decision_interval_mult", 1.0)) * difficulty_event_mult
+	scenario_spoil_mult = float(sc_mods.get("spoil_mult", 1.0)) * difficulty_spoil_mult
 	grid.setup(config_loader, eff_cfg)
 	var start_res: Dictionary = eff_cfg.get("starting_resources", {})
 	materials = int(start_res.get("materials", 180))
@@ -211,6 +254,8 @@ func reset() -> void:
 
 	var time_cfg: Dictionary = eff_cfg.get("time", {})
 	target_days = int(time_cfg.get("target_days", 30))
+	if difficulty_endless:
+		target_days = 0
 	slot_duration = float(time_cfg.get("slot_duration_sec", 18.0))
 	slots.clear()
 	for s in time_cfg.get("slots", []):
@@ -278,6 +323,21 @@ func reset() -> void:
 	decision_triggered_count = 0
 	decisions_resolved_count = 0
 
+	# M3-2 Multi-stage cross-day event chains reset
+	chain_states.clear()
+	chain_history.clear()
+	for cid_init in config_loader.chain_order:
+		var ch_init := config_loader.get_chain(cid_init)
+		chain_states[cid_init] = {
+			"status": "waiting",
+			"stage": 0,
+			"next_day": maxi(1, int(ch_init.get("trigger_day", 999))),
+			"choices": [],
+			"ending": "",
+			"started_day": 0,
+			"completed_day": 0,
+		}
+
 	# M2-5 Tech tree reset
 	var tech_start: Dictionary = config_loader.tech_config.get("starting_resources", {})
 	research_points = float(tech_start.get("research_points", 12.0))
@@ -318,6 +378,7 @@ func reset() -> void:
 	if config_loader.crop_order.size() > 0:
 		selected_crop_id = config_loader.crop_order[0]
 
+	_update_difficulty_pressure()
 	_init_crew_agents()
 	_update_peak_heating_state()
 	_recompute_power_and_capacity()
@@ -357,7 +418,13 @@ func _init_crew_agents() -> void:
 		crew_schedules.append(row)
 
 		var init_duty := row[0] if row.size() > 0 else "farm"
-		crew_agents.append({
+		var trait_list: Array = []
+		var raw_traits: Variant = cdef.get("traits", [])
+		if raw_traits is Array:
+			for raw_t in (raw_traits as Array):
+				if raw_t is Dictionary:
+					trait_list.append((raw_t as Dictionary).duplicate(true))
+		var agent_dict := {
 			"id": String(cdef.get("id", "crew_%d" % idx_c)),
 			"name": String(cdef.get("name", "队员")),
 			"role": String(cdef.get("role", "值守")),
@@ -380,11 +447,85 @@ func _init_crew_agents() -> void:
 			"work_progress": 0.0,
 			"state": get_duty_label(init_duty),
 			"status_detail": "就位中",
-		})
+			"traits": trait_list,
+			"morale_state": "normal",
+			"efficiency": 1.0,
+		}
+		agent_dict["morale_state"] = _compute_morale_state(agent_dict, sm)
+		crew_agents.append(agent_dict)
 
 
 func get_duty_label(duty_id: String) -> String:
 	return String(DUTY_NAMES.get(duty_id, duty_id))
+
+
+func get_morale_state_label(state_id: String) -> String:
+	return String(MORALE_STATE_LABELS.get(state_id, state_id))
+
+
+func _trait_sum(agent: Dictionary, key: String) -> float:
+	var total := 0.0
+	var raw: Variant = agent.get("traits", [])
+	if raw is Array:
+		for t_raw in (raw as Array):
+			if not (t_raw is Dictionary):
+				continue
+			var eff_raw: Variant = (t_raw as Dictionary).get("effects", {})
+			if eff_raw is Dictionary and (eff_raw as Dictionary).has(key):
+				total += float((eff_raw as Dictionary)[key])
+	return total
+
+
+func _compute_morale_state(agent: Dictionary, morale_val: float) -> String:
+	var breakdown_th := MORALE_BREAKDOWN_THRESHOLD + _trait_sum(agent, "breakdown_threshold_add")
+	var encourage_th := MORALE_ENCOURAGED_THRESHOLD + _trait_sum(agent, "encourage_threshold_add")
+	if morale_val < breakdown_th:
+		return "breakdown"
+	if morale_val >= encourage_th:
+		return "encouraged"
+	return "normal"
+
+
+func _morale_state_mult(state_id: String) -> float:
+	match state_id:
+		"breakdown":
+			return 0.55
+		"encouraged":
+			return 1.15
+		_:
+			return 1.0
+
+
+func get_crew_trait_info(crew_idx: int) -> Dictionary:
+	if crew_idx < 0 or crew_idx >= crew_agents.size():
+		return {}
+	var ag: Dictionary = crew_agents[crew_idx]
+	var pos_names: Array[String] = []
+	var neg_names: Array[String] = []
+	var items: Array = []
+	var raw: Variant = ag.get("traits", [])
+	if raw is Array:
+		for t_raw in (raw as Array):
+			if not (t_raw is Dictionary):
+				continue
+			var td: Dictionary = t_raw
+			var kind := String(td.get("kind", "positive"))
+			var nm := String(td.get("name", td.get("id", "")))
+			if kind == "negative":
+				neg_names.append(nm)
+			else:
+				pos_names.append(nm)
+			items.append({"id": String(td.get("id", "")), "name": nm, "kind": kind, "desc": String(td.get("desc", ""))})
+	return {
+		"id": String(ag.get("id", "")),
+		"name": String(ag.get("name", "")),
+		"positive": pos_names,
+		"negative": neg_names,
+		"traits": items,
+		"morale_state": String(ag.get("morale_state", "normal")),
+		"morale_state_label": get_morale_state_label(String(ag.get("morale_state", "normal"))),
+		"efficiency": float(ag.get("efficiency", 1.0)),
+	}
 
 
 func get_crew_schedule(crew_idx: int, s_idx: int) -> String:
@@ -486,9 +627,9 @@ func get_outdoor_temp() -> float:
 	var base := float(get_current_slot().get("outdoor_temp", -22.0))
 	var night_factor := get_night_cold_factor()
 	var day_extra := minf(4.0, float(maxi(day - 1, 0)) * 0.25)
-	var plunge := (night_temp_drop + day_extra) * night_factor
+	var plunge := (night_temp_drop + day_extra + pressure_night_delta) * night_factor
 	var ev_delta := get_event_outdoor_temp_delta()
-	var mod_delta := scenario_outdoor_temp_delta + get_modifier_sum("outdoor_delta")
+	var mod_delta := scenario_outdoor_temp_delta + pressure_outdoor_delta + get_modifier_sum("outdoor_delta")
 	return clampf(base - plunge + ev_delta + mod_delta, min_temp, 0.0)
 
 
@@ -847,6 +988,174 @@ func _step_decisions(dt: float) -> void:
 	_open_decision_event(pick_id, ev)
 
 
+func _step_chains() -> void:
+	if game_outcome != "playing" or decision_pending:
+		return
+	for cid in config_loader.chain_order:
+		if not chain_states.has(cid):
+			continue
+		var st: Dictionary = chain_states[cid]
+		if String(st.get("status", "")) != "waiting":
+			continue
+		if day < int(st.get("next_day", 999)):
+			continue
+		_open_chain_stage(cid, int(st.get("stage", 0)))
+		return
+
+
+func _resolve_chain_option(raw_opt: Dictionary, prev_choice_id: String) -> Dictionary:
+	var o: Dictionary = raw_opt.duplicate(true)
+	var eff: Dictionary = {}
+	var base_eff: Variant = o.get("effects", {})
+	if base_eff is Dictionary:
+		for k in (base_eff as Dictionary):
+			eff[k] = (base_eff as Dictionary)[k]
+	var prev_map: Variant = o.get("prev_effects", {})
+	if prev_map is Dictionary and not prev_choice_id.is_empty() and (prev_map as Dictionary).has(prev_choice_id):
+		var pe: Variant = (prev_map as Dictionary)[prev_choice_id]
+		if pe is Dictionary:
+			for k in (pe as Dictionary):
+				var add_v: Variant = (pe as Dictionary)[k]
+				if eff.has(k) and (eff[k] is int or eff[k] is float) and (add_v is int or add_v is float):
+					eff[k] = float(eff[k]) + float(add_v)
+				else:
+					eff[k] = add_v
+	o["effects"] = eff
+	o.erase("prev_effects")
+	return o
+
+
+func _build_chain_stage_def(chain_id: String, stage_idx: int, prev_choices: Array) -> Dictionary:
+	var ch := config_loader.get_chain(chain_id)
+	if ch.is_empty():
+		return {}
+	var stages_raw: Variant = ch.get("stages", [])
+	if not (stages_raw is Array) or stage_idx < 0 or stage_idx >= (stages_raw as Array).size():
+		return {}
+	var stages: Array = stages_raw
+	var st_raw: Variant = stages[stage_idx]
+	if not (st_raw is Dictionary):
+		return {}
+	var st: Dictionary = st_raw
+	var prev_id := ""
+	if prev_choices.size() > 0:
+		prev_id = String(prev_choices[prev_choices.size() - 1])
+	var opts_out: Array = []
+	var raw_opts: Variant = st.get("options", [])
+	if raw_opts is Array:
+		for ro in (raw_opts as Array):
+			if ro is Dictionary:
+				opts_out.append(_resolve_chain_option(ro, prev_id))
+	var cname := String(ch.get("name", chain_id))
+	var desc := String(st.get("desc", ""))
+	return {
+		"id": "chain:%s:%d" % [chain_id, stage_idx],
+		"name": "%s · %s" % [cname, String(st.get("name", "阶段%d" % (stage_idx + 1)))],
+		"kind": "decision",
+		"category": String(st.get("category", "事件链")),
+		"desc": desc,
+		"options": opts_out,
+		"chain_id": chain_id,
+		"stage_index": stage_idx,
+	}
+
+
+func _open_chain_stage(chain_id: String, stage_idx: int) -> Dictionary:
+	if not chain_states.has(chain_id):
+		return {"ok": false, "reason": "未知事件链"}
+	var st: Dictionary = chain_states[chain_id]
+	var def := _build_chain_stage_def(chain_id, stage_idx, st.get("choices", []))
+	if def.is_empty():
+		return {"ok": false, "reason": "事件链阶段无效"}
+	var ev_id := String(def["id"])
+	st["status"] = "active"
+	st["stage"] = stage_idx
+	if int(st.get("started_day", 0)) == 0:
+		st["started_day"] = day
+	chain_states[chain_id] = st
+	decision_pending = true
+	pending_decision_id = ev_id
+	pending_decision_def = def
+	decision_triggered_count += 1
+	var title := String(def.get("name", ev_id))
+	var desc := String(def.get("desc", ""))
+	var opts: Array = def.get("options", [])
+	decision_offered.emit(ev_id, title, desc, opts)
+	toast_message.emit("事件链：%s —— 请按 1/2 或点击按钮做出抉择" % title, true)
+	state_changed.emit()
+	return {"ok": true, "event_id": ev_id, "chain_id": chain_id, "stage_index": stage_idx, "title": title, "options": opts.size()}
+
+
+func _advance_chain(chain_id: String, opt_id: String) -> String:
+	var ch := config_loader.get_chain(chain_id)
+	if ch.is_empty():
+		return ""
+	var st: Dictionary = chain_states.get(chain_id, {})
+	if st.is_empty():
+		return ""
+	var choices: Array = st.get("choices", [])
+	choices.append(opt_id)
+	st["choices"] = choices
+	var stages: Array = ch.get("stages", []) if ch.get("stages", []) is Array else []
+	var cname := String(ch.get("name", chain_id))
+	var stage_idx := int(st.get("stage", 0))
+	if stage_idx + 1 < stages.size():
+		var next_st: Dictionary = stages[stage_idx + 1] if stages[stage_idx + 1] is Dictionary else {}
+		var delay := maxi(1, int(next_st.get("delay_days", 1)))
+		st["status"] = "waiting"
+		st["stage"] = stage_idx + 1
+		st["next_day"] = day + delay
+		chain_states[chain_id] = st
+		var summary := "事件链「%s」推进：%d 天后进入下一阶段" % [cname, delay]
+		chain_progressed.emit(chain_id, cname, summary)
+		return summary
+	var path_key := ">".join(choices)
+	var endings_raw: Variant = ch.get("endings", {})
+	var ending: Dictionary = {}
+	if endings_raw is Dictionary:
+		var endings: Dictionary = endings_raw
+		if endings.has(path_key) and endings[path_key] is Dictionary:
+			ending = endings[path_key]
+		elif endings.has("default") and endings["default"] is Dictionary:
+			ending = endings["default"]
+	var e_title := String(ending.get("title", "完成"))
+	var e_desc := String(ending.get("desc", ""))
+	var e_eff: Variant = ending.get("effects", {})
+	if e_eff is Dictionary and not (e_eff as Dictionary).is_empty():
+		_apply_decision_effects(e_eff)
+	st["status"] = "done"
+	st["stage"] = stage_idx + 1
+	st["ending"] = e_title
+	st["completed_day"] = day
+	chain_states[chain_id] = st
+	chain_history.append({"chain_id": chain_id, "chain_name": cname, "path": path_key, "ending": e_title, "day": day})
+	var end_summary := "事件链「%s」完结：%s —— %s" % [cname, e_title, e_desc]
+	chain_completed.emit(chain_id, cname, e_title, e_desc)
+	return end_summary
+
+
+func get_chain_summaries() -> Array[Dictionary]:
+	var out: Array[Dictionary] = []
+	for cid in config_loader.chain_order:
+		var ch := config_loader.get_chain(cid)
+		var st: Dictionary = chain_states.get(cid, {})
+		var stages_raw: Variant = ch.get("stages", [])
+		var total_st := (stages_raw as Array).size() if stages_raw is Array else 0
+		out.append({
+			"id": cid,
+			"name": String(ch.get("name", cid)),
+			"status": String(st.get("status", "waiting")),
+			"stage": int(st.get("stage", 0)),
+			"total_stages": total_st,
+			"next_day": int(st.get("next_day", 0)),
+			"choices": (st.get("choices", []) as Array).duplicate(),
+			"ending": String(st.get("ending", "")),
+			"started_day": int(st.get("started_day", 0)),
+			"completed_day": int(st.get("completed_day", 0)),
+		})
+	return out
+
+
 func choose_decision_option(option_index: int = 0) -> Dictionary:
 	if game_outcome != "playing":
 		return {"ok": false, "reason": "本局已结束"}
@@ -880,12 +1189,16 @@ func choose_decision_option(option_index: int = 0) -> Dictionary:
 	var ongoing_raw: Variant = opt.get("ongoing", null)
 	if ongoing_raw is Dictionary and not (ongoing_raw as Dictionary).is_empty():
 		ongoing_summary = _apply_ongoing_modifier(ev_id, opt_id, ongoing_raw)
+	var chain_id_cur := String(pending_decision_def.get("chain_id", ""))
+	var chain_summary := ""
+	if not chain_id_cur.is_empty():
+		chain_summary = _advance_chain(chain_id_cur, opt_id)
 	if not used_decision_ids.has(ev_id):
 		used_decision_ids.append(ev_id)
 	decision_history.append({
 		"event_id": ev_id, "event_name": ev_name,
 		"option_id": opt_id, "option_label": opt_label,
-		"day": day, "ongoing": ongoing_summary,
+		"day": day, "ongoing": ongoing_summary, "chain_id": chain_id_cur, "chain_summary": chain_summary,
 	})
 	decisions_resolved_count += 1
 	decision_pending = false
@@ -901,6 +1214,8 @@ func choose_decision_option(option_index: int = 0) -> Dictionary:
 	var sum_txt := "抉择「%s」：%s" % [ev_name, opt_label]
 	if not ongoing_summary.is_empty():
 		sum_txt += "（持续效果：%s）" % ongoing_summary
+	if not chain_summary.is_empty():
+		sum_txt += " ｜ " + chain_summary
 	decision_resolved.emit(ev_id, opt_label, ongoing_summary)
 	toast_message.emit(sum_txt, false)
 	state_changed.emit()
@@ -1057,6 +1372,45 @@ func get_scenario_info() -> Dictionary:
 	}
 
 
+func _update_difficulty_pressure() -> void:
+	var pd := clampf(float(maxi(day - 1, 0)), 0.0, difficulty_max_pressure_days)
+	pressure_days = pd
+	pressure_outdoor_delta = -pd * difficulty_outdoor_drop_per_day
+	pressure_night_delta = pd * difficulty_night_drop_per_day
+	pressure_wear_mult = 1.0 + pd * difficulty_wear_per_day
+	pressure_factor = clampf(pd / maxf(1.0, difficulty_max_pressure_days), 0.0, 1.0)
+
+
+func get_difficulty_info() -> Dictionary:
+	var dm := config_loader.get_difficulty_mode(difficulty_mode)
+	return {
+		"mode": difficulty_mode,
+		"name": String(dm.get("name", difficulty_mode)),
+		"desc": String(dm.get("desc", "")),
+		"endless": difficulty_endless,
+		"pressure_days": pressure_days,
+		"pressure_factor": pressure_factor,
+		"pressure_outdoor_delta": pressure_outdoor_delta,
+		"pressure_night_delta": pressure_night_delta,
+		"pressure_wear_mult": pressure_wear_mult,
+		"mode_count": config_loader.difficulty_order.size(),
+		"mode_ids": config_loader.difficulty_order.duplicate(),
+	}
+
+
+func set_difficulty_mode(mode_id: String) -> bool:
+	if not config_loader.difficulty_modes.has(mode_id):
+		toast_message.emit("未知挑战模式：%s" % mode_id, true)
+		return false
+	difficulty_mode = mode_id
+	game_outcome = "playing"
+	reset()
+	var di := get_difficulty_info()
+	toast_message.emit("挑战模式切换：%s（对局已重置）" % String(di.get("name", mode_id)), false)
+	state_changed.emit()
+	return true
+
+
 func set_scenario(scenario_id: String) -> bool:
 	if not config_loader.scenarios.has(scenario_id):
 		toast_message.emit("未知场景：%s" % scenario_id, true)
@@ -1169,7 +1523,7 @@ func _step_tech_progress(dt: float) -> void:
 		return
 	var tc: Dictionary = config_loader.tech_config
 	var comm_n := 0
-	var working_n := 0
+	var working_n := 0.0
 	for ag in crew_agents:
 		if not bool(ag.get("alive", true)):
 			continue
@@ -1177,13 +1531,13 @@ func _step_tech_progress(dt: float) -> void:
 		if duty == "comm":
 			comm_n += 1
 		if duty in ["farm", "cook", "repair", "comm"]:
-			working_n += 1
+			working_n += 0.5 if String(ag.get("morale_state", "normal")) == "breakdown" else 1.0
 	var base_r := float(tc.get("base_research_per_sec", 0.10))
 	var per_crew_r := float(tc.get("crew_research_per_sec", 0.10))
 	var base_w := float(tc.get("base_work_per_sec", 0.12))
 	var per_crew_w := float(tc.get("crew_work_per_sec", 0.22))
 	research_rate_per_sec = (base_r + float(comm_n) * per_crew_r) * get_tech_mult("research_rate_mult")
-	work_rate_per_sec = (base_w + float(working_n) * per_crew_w) * get_tech_mult("work_rate_mult")
+	work_rate_per_sec = (base_w + working_n * per_crew_w) * get_tech_mult("work_rate_mult")
 	research_points += research_rate_per_sec * dt
 	work_hours += work_rate_per_sec * dt
 
@@ -1272,14 +1626,24 @@ func export_save_state() -> Dictionary:
 		c["target"] = [float(ag["target"].x), float(ag["target"].y)]
 		crew_out.append(c)
 	return {
-		"version": 1,
+		"version": SAVE_VERSION,
 		"scenario_id": current_scenario_id,
+		"difficulty_mode": difficulty_mode,
 		"day": day, "target_days": target_days, "slot_index": slot_index, "slot_elapsed": slot_elapsed,
 		"total_sim_seconds": total_sim_seconds,
 		"materials": materials, "water": water, "hot_meals": hot_meals, "battery_charge": battery_charge,
 		"fresh_lots": fresh_lots.duplicate(true), "total_spoiled_food": total_spoiled_food,
+		"hot_meal_freshness": hot_meal_freshness,
 		"comm_repair_pct": comm_repair_pct, "total_harvested": total_harvested, "total_repairs": total_repairs,
 		"total_cooked_batches": total_cooked_batches,
+		"event_state": event_state, "current_event_id": current_event_id, "event_timer": event_timer,
+		"event_mitigated": event_mitigated, "event_cycle_index": event_cycle_index,
+		"events_triggered_count": events_triggered_count, "events_mitigated_count": events_mitigated_count,
+		"event_cycle_cooldown": _event_cycle_cooldown,
+		"decision_triggered_count": decision_triggered_count,
+		"chain_states": chain_states.duplicate(true),
+		"chain_history": chain_history.duplicate(true),
+		"day_stat_accum": day_stat_accum.duplicate(true),
 		"selected_crop_id": selected_crop_id, "cold_storage_enabled": cold_storage_enabled,
 		"peak_heating_mode": peak_heating_mode,
 		"active_modifiers": active_modifiers.duplicate(true),
@@ -1320,11 +1684,16 @@ func export_save_state() -> Dictionary:
 
 
 func import_save_state(data: Dictionary) -> Dictionary:
-	if int(data.get("version", 0)) != 1:
-		return {"ok": false, "reason": "存档版本不兼容"}
+	var in_ver := int(data.get("version", 0))
+	if in_ver != SAVE_VERSION:
+		return {"ok": false, "reason": "存档版本不兼容（v%d，需 v%d）" % [in_ver, SAVE_VERSION]}
 	var sid := String(data.get("scenario_id", ""))
 	if not config_loader.scenarios.has(sid):
 		return {"ok": false, "reason": "存档场景未知"}
+	var dm_in := String(data.get("difficulty_mode", config_loader.default_difficulty_mode))
+	if not config_loader.difficulty_modes.has(dm_in):
+		return {"ok": false, "reason": "存档难度模式未知"}
+	difficulty_mode = dm_in
 	var gd_raw: Variant = data.get("grid", {})
 	if not (gd_raw is Dictionary):
 		return {"ok": false, "reason": "存档缺少网格数据"}
@@ -1333,10 +1702,30 @@ func import_save_state(data: Dictionary) -> Dictionary:
 	var need_w := int((sc_cfg.get("grid", {}) as Dictionary).get("width", 22))
 	var need_h := int((sc_cfg.get("grid", {}) as Dictionary).get("height", 14))
 	var total := need_w * need_h
+	var int_keys := ["terrain", "wall_kind", "fixed_flags", "module_faulted", "module_enabled", "decor_rocks"]
+	var str_keys := ["module_ids", "crop_ids"]
+	var float_keys := ["module_durability", "temperature", "light_level", "humidity", "co2_level", "crop_progress", "crop_frost_damage", "planter_tended_timer"]
 	for key in ["terrain", "wall_kind", "module_ids", "fixed_flags", "module_durability", "module_faulted", "module_enabled", "temperature", "light_level", "humidity", "co2_level", "crop_ids", "crop_progress", "crop_frost_damage", "planter_tended_timer", "decor_rocks"]:
 		var arr_raw: Variant = gd.get(key, null)
 		if not (arr_raw is Array) or (arr_raw as Array).size() != total:
 			return {"ok": false, "reason": "存档网格数据尺寸不符: %s" % key}
+		var arr_chk: Array = arr_raw
+		if key in str_keys:
+			for v in arr_chk:
+				if not (v is String):
+					return {"ok": false, "reason": "存档网格数据类型错误: %s" % key}
+		else:
+			for v in arr_chk:
+				if not (v is int or v is float):
+					return {"ok": false, "reason": "存档网格数据类型错误: %s" % key}
+	for key in int_keys:
+		for v in (gd[key] as Array):
+			if not (v is int or v is float):
+				return {"ok": false, "reason": "存档网格数据类型错误: %s" % key}
+	for key in float_keys:
+		for v in (gd[key] as Array):
+			if not (v is int or v is float):
+				return {"ok": false, "reason": "存档网格数据类型错误: %s" % key}
 
 	current_scenario_id = sid
 	game_outcome = "playing"
@@ -1360,6 +1749,7 @@ func import_save_state(data: Dictionary) -> Dictionary:
 	g.decor_rocks = PackedInt32Array(gd["decor_rocks"])
 
 	day = int(data.get("day", 1))
+	_update_difficulty_pressure()
 	slot_index = int(data.get("slot_index", 0)) % maxi(slots.size(), 1)
 	slot_elapsed = float(data.get("slot_elapsed", 0.0))
 	total_sim_seconds = float(data.get("total_sim_seconds", 0.0))
@@ -1378,6 +1768,31 @@ func import_save_state(data: Dictionary) -> Dictionary:
 	total_repairs = int(data.get("total_repairs", 0))
 	total_cooked_batches = int(data.get("total_cooked_batches", 0))
 	total_spoiled_food = int(data.get("total_spoiled_food", 0))
+	hot_meal_freshness = clampf(float(data.get("hot_meal_freshness", 100.0)), 0.0, 100.0)
+	# Hazard event state
+	event_state = "calm"
+	current_event_id = ""
+	current_event_def = {}
+	event_mitigated = false
+	var ev_st_in := String(data.get("event_state", "calm"))
+	if ev_st_in == "forecast" or ev_st_in == "active":
+		var eid_in := String(data.get("current_event_id", ""))
+		var ev_def_in := config_loader.get_event(eid_in)
+		if not ev_def_in.is_empty():
+			event_state = ev_st_in
+			current_event_id = eid_in
+			current_event_def = ev_def_in
+			event_timer = maxf(0.0, float(data.get("event_timer", 0.0)))
+			event_mitigated = bool(data.get("event_mitigated", false))
+	event_cycle_index = int(data.get("event_cycle_index", 0))
+	events_triggered_count = int(data.get("events_triggered_count", 0))
+	events_mitigated_count = int(data.get("events_mitigated_count", 0))
+	_event_cycle_cooldown = maxf(0.0, float(data.get("event_cycle_cooldown", _event_cycle_cooldown)))
+	decision_triggered_count = int(data.get("decision_triggered_count", decision_triggered_count))
+	var dsa_raw: Variant = data.get("day_stat_accum", null)
+	if dsa_raw is Dictionary:
+		for dk in (dsa_raw as Dictionary):
+			day_stat_accum[String(dk)] = (dsa_raw as Dictionary)[dk]
 
 	fresh_lots.clear()
 	var lots_raw: Variant = data.get("fresh_lots", [])
@@ -1404,16 +1819,75 @@ func import_save_state(data: Dictionary) -> Dictionary:
 		for h in (hist_raw as Array):
 			if h is Dictionary:
 				decision_history.append((h as Dictionary).duplicate(true))
+	chain_states.clear()
+	chain_history.clear()
+	for cid_i in config_loader.chain_order:
+		var ch_i := config_loader.get_chain(cid_i)
+		chain_states[cid_i] = {
+			"status": "waiting", "stage": 0,
+			"next_day": maxi(1, int(ch_i.get("trigger_day", 999))),
+			"choices": [], "ending": "", "started_day": 0, "completed_day": 0,
+		}
+	var cs_raw: Variant = data.get("chain_states", {})
+	if cs_raw is Dictionary:
+		for cid_k in (cs_raw as Dictionary):
+			var cid_s := String(cid_k)
+			if not chain_states.has(cid_s):
+				continue
+			var src_cs: Variant = (cs_raw as Dictionary)[cid_k]
+			if not (src_cs is Dictionary):
+				continue
+			var dst_cs: Dictionary = chain_states[cid_s]
+			var ch_cs := config_loader.get_chain(cid_s)
+			var stages_cs: Variant = ch_cs.get("stages", [])
+			var max_stages := (stages_cs as Array).size() if stages_cs is Array else 0
+			var st_val := String((src_cs as Dictionary).get("status", "waiting"))
+			if not (st_val in ["waiting", "active", "done"]):
+				st_val = "waiting"
+			dst_cs["status"] = st_val
+			dst_cs["stage"] = clampi(int((src_cs as Dictionary).get("stage", 0)), 0, max_stages)
+			dst_cs["next_day"] = maxi(1, int((src_cs as Dictionary).get("next_day", dst_cs["next_day"])))
+			var ch_list: Array = []
+			var choices_raw: Variant = (src_cs as Dictionary).get("choices", [])
+			if choices_raw is Array:
+				for cv in (choices_raw as Array):
+					ch_list.append(String(cv))
+			dst_cs["choices"] = ch_list
+			dst_cs["ending"] = String((src_cs as Dictionary).get("ending", ""))
+			dst_cs["started_day"] = int((src_cs as Dictionary).get("started_day", 0))
+			dst_cs["completed_day"] = int((src_cs as Dictionary).get("completed_day", 0))
+			chain_states[cid_s] = dst_cs
+	var chh_raw: Variant = data.get("chain_history", [])
+	if chh_raw is Array:
+		for hh in (chh_raw as Array):
+			if hh is Dictionary:
+				chain_history.append((hh as Dictionary).duplicate(true))
 	decision_pending = false
 	pending_decision_id = ""
 	pending_decision_def = {}
 	if bool(data.get("decision_pending", false)):
 		var pid := String(data.get("pending_decision_id", ""))
-		var pev := config_loader.get_event(pid)
-		if not pev.is_empty() and config_loader.is_decision_event(pev):
-			decision_pending = true
-			pending_decision_id = pid
-			pending_decision_def = pev
+		if pid.begins_with("chain:"):
+			var parts := pid.split(":")
+			if parts.size() >= 3:
+				var cid_p := parts[1]
+				var stage_p := int(parts[2])
+				var cs_p: Dictionary = chain_states.get(cid_p, {})
+				if not cs_p.is_empty():
+					var cdef_p := _build_chain_stage_def(cid_p, stage_p, cs_p.get("choices", []))
+					if not cdef_p.is_empty():
+						decision_pending = true
+						pending_decision_id = pid
+						pending_decision_def = cdef_p
+						cs_p["status"] = "active"
+						cs_p["stage"] = stage_p
+						chain_states[cid_p] = cs_p
+		else:
+			var pev := config_loader.get_event(pid)
+			if not pev.is_empty() and config_loader.is_decision_event(pev):
+				decision_pending = true
+				pending_decision_id = pid
+				pending_decision_def = pev
 	decision_timer = float(data.get("decision_timer", decision_interval_sec))
 	decisions_resolved_count = int(data.get("decisions_resolved_count", 0))
 	decision_triggered_count = decisions_resolved_count + (1 if decision_pending else 0)
@@ -1458,6 +1932,11 @@ func import_save_state(data: Dictionary) -> Dictionary:
 			for key_c in ["hunger", "warmth", "morale", "alive", "scheduled_duty", "active_duty", "work_progress", "state", "status_detail", "target_cell"]:
 				if src.has(key_c):
 					ag[key_c] = src[key_c]
+			if src.has("traits") and src["traits"] is Array and not (src["traits"] as Array).is_empty():
+				ag["traits"] = (src["traits"] as Array).duplicate(true)
+			ag["morale_state"] = _compute_morale_state(ag, float(ag.get("morale", 0.0)))
+			if src.has("efficiency"):
+				ag["efficiency"] = float(src["efficiency"])
 			if src.has("pos") and src["pos"] is Array and (src["pos"] as Array).size() >= 2:
 				ag["pos"] = Vector2(float(src["pos"][0]), float(src["pos"][1]))
 			if src.has("target") and src["target"] is Array and (src["target"] as Array).size() >= 2:
@@ -2022,12 +2501,14 @@ func step(delta: float) -> void:
 		if slot_index >= slots.size():
 			slot_index = 0
 			day += 1
+			_update_difficulty_pressure()
 			day_changed.emit(day)
-			if day <= target_days:
+			if difficulty_endless or day <= target_days:
 				toast_message.emit("进入第 %d 天 · %s" % [day, String(get_current_slot().get("name", "清晨"))], false)
 
 	# 1B. Ongoing decision modifiers (M2-3), decision events (M2-3), hazard cycle (M1-5) & night peak-heating synergy (M1-7)
 	_step_modifiers(dt)
+	_step_chains()
 	_step_decisions(dt)
 	_step_events(dt)
 	_update_peak_heating_state()
@@ -2146,7 +2627,7 @@ func _step_module_maintenance(dt: float) -> void:
 				if event_state == "active" and current_event_id == "polar_storm":
 					stress = 1.50
 
-		var ev_wear := get_event_wear_mult() * scenario_wear_mult * get_modifier_mult("wear_mult") * get_tech_mult("wear_mult")
+		var ev_wear := get_event_wear_mult() * scenario_wear_mult * pressure_wear_mult * get_modifier_mult("wear_mult") * get_tech_mult("wear_mult")
 		var next_dur := maxf(0.0, grid.module_durability[i] - base_wear * stress * ev_wear * dt)
 		grid.module_durability[i] = next_dur
 		if next_dur <= 0.0 and grid.module_faulted[i] == 0:
@@ -2642,6 +3123,36 @@ func _find_first_module_cell(module_id: String) -> Vector2i:
 	return Vector2i(-1, -1)
 
 
+func _find_warm_spot_cell(from_pos: Vector2) -> Vector2i:
+	var warm_sources: Array[String] = ["rest_pod", "heater", "heat_pump", "reactor"]
+	var best_ok := Vector2i(-1, -1)
+	var best_ok_d := 1e12
+	var best_any := Vector2i(-1, -1)
+	var best_any_t := -999.0
+	var best_any_d := 1e12
+	for y in range(grid.height):
+		for x in range(grid.width):
+			var i := grid.idx(x, y)
+			var mid := grid.module_ids[i]
+			if mid.is_empty() or not (mid in warm_sources):
+				continue
+			if not grid.is_module_operational(i):
+				continue
+			var cell_pos := grid.cell_to_world_center(x, y)
+			var d := from_pos.distance_squared_to(cell_pos)
+			var t := grid.temperature[i]
+			if t >= 14.0 and d < best_ok_d:
+				best_ok_d = d
+				best_ok = Vector2i(x, y)
+			if t > best_any_t + 0.01 or (absf(t - best_any_t) <= 0.01 and d < best_any_d):
+				best_any_t = t
+				best_any_d = d
+				best_any = Vector2i(x, y)
+	if best_ok.x >= 0:
+		return best_ok
+	return best_any
+
+
 func _find_nearest_operational_module_cell(from_pos: Vector2, target_ids: Array[String]) -> Vector2i:
 	var best := Vector2i(-1, -1)
 	var best_d := 1e12
@@ -2768,8 +3279,12 @@ func _step_crew(dt: float) -> void:
 			local_mod = grid.module_ids[ci]
 			local_mod_ok = grid.is_module_operational(ci)
 
-		# 1. Update hunger, warmth, morale
-		var hunger := clampf(float(agent["hunger"]) - hunger_decay * dt, 0.0, 100.0)
+		# 1. Update hunger, warmth, morale (M3-1 traits & morale states)
+		var hunger_mult := maxf(0.2, 1.0 + _trait_sum(agent, "hunger_decay_mult"))
+		var warmth_loss_mult := maxf(0.2, 1.0 + _trait_sum(agent, "warmth_loss_mult"))
+		var rest_morale_mult := maxf(0.1, 1.0 + _trait_sum(agent, "rest_morale_mult"))
+		var morale_rec_mult := maxf(0.1, 1.0 + _trait_sum(agent, "morale_recovery_mult"))
+		var hunger := clampf(float(agent["hunger"]) - hunger_decay * hunger_mult * dt, 0.0, 100.0)
 		var warmth := float(agent["warmth"])
 		var morale := float(agent["morale"])
 
@@ -2777,25 +3292,38 @@ func _step_crew(dt: float) -> void:
 			warmth += w_gain * dt
 		elif local_temp <= warm_cold:
 			var cold_mult := clampf((warm_cold - local_temp) / 12.0 + 0.5, 0.5, 2.6)
-			warmth -= w_loss * cold_mult * dt
+			warmth -= w_loss * cold_mult * warmth_loss_mult * dt
 		else:
-			warmth -= w_loss * 0.18 * dt
+			warmth -= w_loss * 0.18 * warmth_loss_mult * dt
 
 		# Only operational rest_pod provides warmth & morale bonus (M1-3 fault coupling!)
 		var at_rest_pod := (local_mod == "rest_pod" and local_mod_ok)
 		if at_rest_pod:
 			warmth += rest_w_bonus * power_efficiency * dt
-			morale += rest_m_bonus * dt
+			morale += rest_m_bonus * rest_morale_mult * dt
 
 		if hunger < 25.0:
 			morale -= m_hungry * dt
 		if warmth < 30.0:
 			morale -= m_cold * dt
 		if hunger >= 50.0 and warmth >= 50.0 and not is_brownout:
-			morale += m_rec * dt * get_modifier_mult("morale_recovery_mult")
+			morale += m_rec * dt * get_modifier_mult("morale_recovery_mult") * morale_rec_mult
 
 		warmth = clampf(warmth, 0.0, 100.0)
 		morale = clampf(morale, 0.0, 100.0)
+
+		# M3-1 morale state transitions (breakdown / normal / encouraged)
+		var prev_mstate := String(agent.get("morale_state", "normal"))
+		var new_mstate := _compute_morale_state(agent, morale)
+		if new_mstate != prev_mstate:
+			agent["morale_state"] = new_mstate
+			crew_morale_changed.emit(idx_c, String(agent.get("name", "队员")), new_mstate)
+			if new_mstate == "breakdown":
+				toast_message.emit("警告：%s 陷入士气崩溃，作业效率大幅下降！" % String(agent.get("name", "队员")), true)
+			elif new_mstate == "encouraged":
+				toast_message.emit("%s 进入鼓舞状态：作业效率提升！" % String(agent.get("name", "队员")), false)
+			elif prev_mstate == "breakdown":
+				toast_message.emit("%s 走出士气崩溃，恢复稳定" % String(agent.get("name", "队员")), false)
 
 		# Collapse check
 		if hunger <= 0.0 or warmth <= 0.0:
@@ -2826,7 +3354,12 @@ func _step_crew(dt: float) -> void:
 		var desired_cell: Vector2i = agent.get("target_cell", cell)
 		var work_prog := float(agent.get("work_progress", 0.0))
 		var spec_mult := 1.35 if String(agent.get("specialty", "")) == scheduled else 1.0
-		var morale_mult := lerpf(0.50, 1.18, morale / 100.0)
+		var trait_duty_mult := 1.0 + _trait_sum(agent, scheduled + "_eff_mult")
+		if morale < 35.0:
+			trait_duty_mult *= maxf(0.1, 1.0 + _trait_sum(agent, "low_morale_eff_penalty"))
+		var state_mult := _morale_state_mult(new_mstate)
+		var morale_mult := lerpf(0.50, 1.18, morale / 100.0) * state_mult * trait_duty_mult
+		agent["efficiency"] = spec_mult * morale_mult
 
 		var can_eat_now := (hot_meals > 0) or (food >= eat_cost)
 		var need_eat := hunger <= eat_thresh and can_eat_now and kitchen_cell.x >= 0
@@ -2842,7 +3375,7 @@ func _step_crew(dt: float) -> void:
 			active_duty = "warm"
 			duty_label = "取暖"
 			detail = "前往热源取暖"
-			var warm_spot := _find_nearest_operational_module_cell(pos, ["rest_pod", "heater", "heat_pump", "reactor"])
+			var warm_spot := _find_warm_spot_cell(pos)
 			if warm_spot.x >= 0:
 				desired_cell = warm_spot
 		else:
@@ -2958,13 +3491,13 @@ func _step_crew(dt: float) -> void:
 				if grid.in_bounds(desired_cell.x, desired_cell.y):
 					var pi := grid.idx(desired_cell.x, desired_cell.y)
 					if grid.module_ids[pi] == "planter" and grid.crop_progress[pi] >= 1.0:
-						work_prog += (dt / 0.65) * spec_mult
+						work_prog += (dt / 0.65) * spec_mult * state_mult * trait_duty_mult
 						if work_prog >= 1.0:
 							try_harvest(desired_cell.x, desired_cell.y)
 							work_prog = 0.0
 					elif grid.module_ids[pi] == "planter" and grid.is_module_operational(pi):
 						grid.planter_tended_timer[pi] = 4.5
-						work_prog += (dt / 3.5) * spec_mult
+						work_prog += (dt / 3.5) * spec_mult * state_mult * trait_duty_mult
 						if work_prog >= 1.0:
 							work_prog = 0.0
 							# Cycle to next planter or patrol
@@ -2982,12 +3515,13 @@ func _step_crew(dt: float) -> void:
 						work_prog = 0.0
 						var cook_res := try_cook_hot_meal(true)
 						if bool(cook_res.get("ok", false)):
+							var team_cook_bonus := _trait_sum(agent, "team_cook_morale_bonus")
 							for j in range(crew_agents.size()):
 								var mate: Dictionary = crew_agents[j]
 								if bool(mate["alive"]):
-									mate["morale"] = minf(100.0, float(mate["morale"]) + 1.2)
+									mate["morale"] = minf(100.0, float(mate["morale"]) + 1.2 + team_cook_bonus)
 									crew_agents[j] = mate
-							morale = minf(100.0, morale + 1.2)
+							morale = minf(100.0, morale + 1.2 + team_cook_bonus)
 				else:
 					work_prog = 1.0
 					morale = minf(100.0, morale + 0.12 * dt)
@@ -3023,7 +3557,7 @@ func _step_crew(dt: float) -> void:
 					work_prog = clampf(comm_repair_pct / 100.0, 0.0, 1.0)
 			elif active_duty == "rest":
 				warmth = minf(100.0, warmth + 0.55 * dt)
-				morale = minf(100.0, morale + 0.35 * dt)
+				morale = minf(100.0, morale + 0.35 * rest_morale_mult * dt)
 				work_prog = clampf((warmth + morale) * 0.005, 0.0, 1.0)
 
 		agent["pos"] = pos
@@ -3034,6 +3568,7 @@ func _step_crew(dt: float) -> void:
 		agent["hunger"] = hunger
 		agent["warmth"] = warmth
 		agent["morale"] = morale
+		agent["morale_state"] = new_mstate
 		agent["active_duty"] = active_duty
 		agent["work_progress"] = clampf(work_prog, 0.0, 1.0)
 		agent["state"] = duty_label
@@ -3119,10 +3654,10 @@ func _evaluate_outcome() -> void:
 	if avg_crew_morale <= 0.01:
 		_finish_game("defeat", "队员士气全面崩溃，站点失去运作能力。")
 		return
-	if comm_repair_pct >= 100.0 and day <= target_days:
+	if comm_repair_pct >= 100.0 and (difficulty_endless or day <= target_days):
 		_finish_game("victory", "第 %d 天成功修复极地通讯塔并接通救援信号！幸存队员 %d/4 名，累计收获 %d 次。" % [day, alive_crew_count, total_harvested])
 		return
-	if day > target_days and comm_repair_pct < 100.0:
+	if not difficulty_endless and day > target_days and comm_repair_pct < 100.0:
 		_finish_game("defeat", "第 %d 天期限已至，极地通讯塔仍未修好（进度 %.0f%%）。" % [target_days, comm_repair_pct])
 		return
 

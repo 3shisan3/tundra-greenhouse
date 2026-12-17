@@ -1,0 +1,113 @@
+{
+  "version": 1,
+  "achievements": [
+    {
+      "id": "first_harvest",
+      "name": "初雪收获",
+      "desc": "完成第一次作物收获",
+      "icon": "res://assets/sprites/env/crop_stage_2.png",
+      "conditions": [{ "metric": "total_harvested", "op": ">=", "value": 1 }]
+    },
+    {
+      "id": "pantry_keeper",
+      "name": "仓廪初实",
+      "desc": "累计收获口粮达到 40 份",
+      "icon": "res://assets/sprites/env/crop_gold_2.png",
+      "conditions": [{ "metric": "total_harvest_food", "op": ">=", "value": 40 }]
+    },
+    {
+      "id": "power_self",
+      "name": "电力自主",
+      "desc": "累计发电量达到 150Wh",
+      "icon": "res://assets/icons/ico_power.png",
+      "conditions": [{ "metric": "total_power_generated", "op": ">=", "value": 150 }]
+    },
+    {
+      "id": "heat_chef",
+      "name": "暖胃热餐",
+      "desc": "累计烹制 3 批热餐",
+      "icon": "res://assets/icons/ico_check.png",
+      "conditions": [{ "metric": "total_cooked_batches", "op": ">=", "value": 3 }]
+    },
+    {
+      "id": "handy_repair",
+      "name": "妙手回春",
+      "desc": "累计完成 5 次设备检修",
+      "icon": "res://assets/icons/ico_wrench.png",
+      "conditions": [{ "metric": "total_repairs", "op": ">=", "value": 5 }]
+    },
+    {
+      "id": "fault_free_five",
+      "name": "零故障运行",
+      "desc": "第 5 天及以后保持零设备故障",
+      "icon": "res://assets/icons/ico_gear.png",
+      "conditions": [
+        { "metric": "day", "op": ">=", "value": 5 },
+        { "metric": "total_faults", "op": "<=", "value": 0 }
+      ]
+    },
+    {
+      "id": "tech_seeker",
+      "name": "科技萌芽",
+      "desc": "解锁任意 2 项科技",
+      "icon": "res://assets/icons/ico_layer.png",
+      "conditions": [{ "metric": "unlocked_techs", "op": ">=", "value": 2 }]
+    },
+    {
+      "id": "tech_master",
+      "name": "科技先驱",
+      "desc": "解锁任意 8 项科技",
+      "icon": "res://assets/icons/ico_signal.png",
+      "conditions": [{ "metric": "unlocked_techs", "op": ">=", "value": 8 }]
+    },
+    {
+      "id": "decision_maker",
+      "name": "抉择老手",
+      "desc": "完成 4 次事件抉择",
+      "icon": "res://assets/icons/ico_info.png",
+      "conditions": [{ "metric": "decisions_resolved", "op": ">=", "value": 4 }]
+    },
+    {
+      "id": "storm_breaker",
+      "name": "风暴克星",
+      "desc": "成功化解 2 次极地灾害",
+      "icon": "res://assets/icons/ico_alert.png",
+      "conditions": [{ "metric": "events_mitigated", "op": ">=", "value": 2 }]
+    },
+    {
+      "id": "morale_booster",
+      "name": "士气如虹",
+      "desc": "有队员进入鼓舞状态",
+      "icon": "res://assets/icons/ico_crew.png",
+      "conditions": [{ "metric": "encouraged_crew", "op": ">=", "value": 1 }]
+    },
+    {
+      "id": "comm_half",
+      "name": "信号破冰",
+      "desc": "通讯塔修复进度达到 50%",
+      "icon": "res://assets/icons/ico_signal.png",
+      "conditions": [{ "metric": "comm_pct", "op": ">=", "value": 50 }]
+    },
+    {
+      "id": "ten_days",
+      "name": "极夜十日",
+      "desc": "在冰原坚持到第 10 天",
+      "icon": "res://assets/sprites/env/ice_rock_1.png",
+      "conditions": [{ "metric": "day", "op": ">=", "value": 10 }]
+    },
+    {
+      "id": "victory_call",
+      "name": "凯旋信号",
+      "desc": "修好通讯塔并取得胜利",
+      "icon": "res://assets/icons/ico_check.png",
+      "conditions": [{ "metric": "victory", "op": ">=", "value": 1 }]
+    },
+    {
+      "id": "perfect_crew",
+      "name": "全员归航",
+      "desc": "四名队员全员幸存并取得胜利",
+      "icon": "res://assets/icons/ico_crew.png",
+      "conditions": [{ "metric": "crew_alive_on_victory", "op": ">=", "value": 4 }]
+    }
+  ]
+}

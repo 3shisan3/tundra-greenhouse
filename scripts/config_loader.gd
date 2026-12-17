@@ -21,6 +21,16 @@ var techs: Dictionary = {}
 var tech_order: Array[String] = []
 var tech_branches: Array[Dictionary] = []
 var tech_branch_order: Array[String] = []
+var achievements_config: Dictionary = {}
+var achievement_defs: Array[Dictionary] = []
+var achievement_order: Array[String] = []
+var difficulty_config: Dictionary = {}
+var difficulty_modes: Dictionary = {}
+var difficulty_order: Array[String] = []
+var default_difficulty_mode: String = ""
+var chains_config: Dictionary = {}
+var chains: Dictionary = {}
+var chain_order: Array[String] = []
 var load_errors: Array[String] = []
 
 
@@ -45,6 +55,16 @@ func load_all() -> bool:
 	tech_order.clear()
 	tech_branches.clear()
 	tech_branch_order.clear()
+	achievements_config.clear()
+	achievement_defs.clear()
+	achievement_order.clear()
+	difficulty_config.clear()
+	difficulty_modes.clear()
+	difficulty_order.clear()
+	default_difficulty_mode = ""
+	chains_config.clear()
+	chains.clear()
+	chain_order.clear()
 
 	config = _read_json_dict("res://data/config.json")
 	var modules_doc := _read_json_dict("res://data/modules.json")
@@ -53,6 +73,53 @@ func load_all() -> bool:
 	var events_doc := _read_json_dict("res://data/events.json")
 	var scenarios_doc := _read_json_dict("res://data/scenarios.json")
 	var tech_doc := _read_json_dict("res://data/tech.json")
+	var diff_doc := _read_json_dict("res://data/difficulty.json")
+	difficulty_config = diff_doc
+	if diff_doc.has("modes") and diff_doc["modes"] is Array:
+		default_difficulty_mode = String(diff_doc.get("default_mode", ""))
+		for raw_dm in diff_doc["modes"]:
+			if not (raw_dm is Dictionary):
+				continue
+			var dm: Dictionary = raw_dm
+			var dmid := String(dm.get("id", ""))
+			if dmid.is_empty():
+				continue
+			difficulty_modes[dmid] = dm
+			difficulty_order.append(dmid)
+			if default_difficulty_mode.is_empty():
+				default_difficulty_mode = dmid
+		if not difficulty_modes.has(default_difficulty_mode) and not difficulty_order.is_empty():
+			default_difficulty_mode = difficulty_order[0]
+	else:
+		load_errors.append("difficulty.json 缺少 modes 数组")
+	var ch_doc := _read_json_dict("res://data/chains.json")
+	chains_config = ch_doc
+	if ch_doc.has("chains") and ch_doc["chains"] is Array:
+		for raw_ch in ch_doc["chains"]:
+			if not (raw_ch is Dictionary):
+				continue
+			var chdef: Dictionary = raw_ch
+			var chid := String(chdef.get("id", ""))
+			if chid.is_empty():
+				continue
+			chains[chid] = chdef
+			chain_order.append(chid)
+	else:
+		load_errors.append("chains.json 缺少 chains 数组")
+	var ach_doc := _read_json_dict("res://data/achievements.json")
+	achievements_config = ach_doc
+	if ach_doc.has("achievements") and ach_doc["achievements"] is Array:
+		for raw_ach in ach_doc["achievements"]:
+			if not (raw_ach is Dictionary):
+				continue
+			var adef: Dictionary = raw_ach
+			var aid_a := String(adef.get("id", ""))
+			if aid_a.is_empty():
+				continue
+			achievement_defs.append(adef)
+			achievement_order.append(aid_a)
+	else:
+		load_errors.append("achievements.json 缺少 achievements 数组")
 
 	if modules_doc.has("modules") and modules_doc["modules"] is Array:
 		for raw_item in modules_doc["modules"]:
@@ -176,6 +243,14 @@ func get_scenario(scenario_id: String) -> Dictionary:
 
 func get_tech(tech_id: String) -> Dictionary:
 	return techs.get(tech_id, {})
+
+
+func get_difficulty_mode(mode_id: String) -> Dictionary:
+	return difficulty_modes.get(mode_id, {})
+
+
+func get_chain(chain_id: String) -> Dictionary:
+	return chains.get(chain_id, {})
 
 
 func get_branch_name(branch_id: String) -> String:
