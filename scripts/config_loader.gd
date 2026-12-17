@@ -16,6 +16,11 @@ var decision_order: Array[String] = []
 var scenarios: Dictionary = {}
 var scenario_order: Array[String] = []
 var default_scenario_id: String = ""
+var tech_config: Dictionary = {}
+var techs: Dictionary = {}
+var tech_order: Array[String] = []
+var tech_branches: Array[Dictionary] = []
+var tech_branch_order: Array[String] = []
 var load_errors: Array[String] = []
 
 
@@ -35,6 +40,11 @@ func load_all() -> bool:
 	scenarios.clear()
 	scenario_order.clear()
 	default_scenario_id = ""
+	tech_config.clear()
+	techs.clear()
+	tech_order.clear()
+	tech_branches.clear()
+	tech_branch_order.clear()
 
 	config = _read_json_dict("res://data/config.json")
 	var modules_doc := _read_json_dict("res://data/modules.json")
@@ -42,6 +52,7 @@ func load_all() -> bool:
 	var crew_doc := _read_json_dict("res://data/crew.json")
 	var events_doc := _read_json_dict("res://data/events.json")
 	var scenarios_doc := _read_json_dict("res://data/scenarios.json")
+	var tech_doc := _read_json_dict("res://data/tech.json")
 
 	if modules_doc.has("modules") and modules_doc["modules"] is Array:
 		for raw_item in modules_doc["modules"]:
@@ -114,6 +125,30 @@ func load_all() -> bool:
 	else:
 		load_errors.append("scenarios.json 缺少 scenarios 数组")
 
+	tech_config = tech_doc
+	if tech_doc.has("branches") and tech_doc["branches"] is Array:
+		for raw_br in tech_doc["branches"]:
+			if raw_br is Dictionary:
+				var br: Dictionary = raw_br
+				var bid := String(br.get("id", ""))
+				if not bid.is_empty():
+					tech_branches.append(br)
+					tech_branch_order.append(bid)
+	else:
+		load_errors.append("tech.json 缺少 branches 数组")
+	if tech_doc.has("techs") and tech_doc["techs"] is Array:
+		for raw_t in tech_doc["techs"]:
+			if not (raw_t is Dictionary):
+				continue
+			var tdef: Dictionary = raw_t
+			var tid := String(tdef.get("id", ""))
+			if tid.is_empty():
+				continue
+			techs[tid] = tdef
+			tech_order.append(tid)
+	else:
+		load_errors.append("tech.json 缺少 techs 数组")
+
 	return load_errors.is_empty() and not config.is_empty()
 
 
@@ -137,6 +172,25 @@ func get_event(event_id: String) -> Dictionary:
 
 func get_scenario(scenario_id: String) -> Dictionary:
 	return scenarios.get(scenario_id, {})
+
+
+func get_tech(tech_id: String) -> Dictionary:
+	return techs.get(tech_id, {})
+
+
+func get_branch_name(branch_id: String) -> String:
+	for br in tech_branches:
+		if String(br.get("id", "")) == branch_id:
+			return String(br.get("name", branch_id))
+	return branch_id
+
+
+func get_branch_techs(branch_id: String) -> Array[String]:
+	var out: Array[String] = []
+	for tid in tech_order:
+		if String((techs[tid] as Dictionary).get("branch", "")) == branch_id:
+			out.append(tid)
+	return out
 
 
 func get_effective_config(scenario_id: String = "") -> Dictionary:

@@ -1,0 +1,215 @@
+{
+  "version": 1,
+  "starting_resources": {
+    "research_points": 12.0,
+    "work_hours": 12.0
+  },
+  "base_research_per_sec": 0.1,
+  "base_work_per_sec": 0.12,
+  "crew_research_per_sec": 0.1,
+  "crew_work_per_sec": 0.22,
+  "branches": [
+    {
+      "id": "energy",
+      "name": "能源",
+      "icon": "res://assets/icons/ico_power.png",
+      "color": [
+        0.32,
+        0.9,
+        1.0
+      ]
+    },
+    {
+      "id": "agronomy",
+      "name": "农艺",
+      "icon": "res://assets/icons/ico_check.png",
+      "color": [
+        0.42,
+        0.95,
+        0.62
+      ]
+    },
+    {
+      "id": "climate",
+      "name": "环控",
+      "icon": "res://assets/icons/ico_layer.png",
+      "color": [
+        1.0,
+        0.78,
+        0.42
+      ]
+    },
+    {
+      "id": "comms",
+      "name": "通讯",
+      "icon": "res://assets/icons/ico_signal.png",
+      "color": [
+        0.78,
+        0.68,
+        1.0
+      ]
+    }
+  ],
+  "techs": [
+    {
+      "id": "energy_cells",
+      "branch": "energy",
+      "tier": 1,
+      "name": "高密储能",
+      "desc": "储能上限 +25%，夜间渡峰更稳",
+      "cost_research": 6,
+      "cost_work": 4,
+      "requires": "",
+      "effects": {
+        "battery_cap_mult": 1.25
+      }
+    },
+    {
+      "id": "reactor_tuning",
+      "branch": "energy",
+      "tier": 2,
+      "name": "反应堆调优",
+      "desc": "发电输出 +18%",
+      "cost_research": 12,
+      "cost_work": 8,
+      "requires": "energy_cells",
+      "effects": {
+        "power_gen_mult": 1.18
+      }
+    },
+    {
+      "id": "smart_grid",
+      "branch": "energy",
+      "tier": 3,
+      "name": "智能电网",
+      "desc": "全站耗电 -14%",
+      "cost_research": 20,
+      "cost_work": 12,
+      "requires": "reactor_tuning",
+      "effects": {
+        "power_use_mult": 0.86
+      }
+    },
+    {
+      "id": "seedling_substrate",
+      "branch": "agronomy",
+      "tier": 1,
+      "name": "育苗基质",
+      "desc": "全站作物生长 +12%",
+      "cost_research": 6,
+      "cost_work": 4,
+      "requires": "",
+      "effects": {
+        "growth_mult": 1.12
+      }
+    },
+    {
+      "id": "drip_fertigation",
+      "branch": "agronomy",
+      "tier": 2,
+      "name": "水肥滴灌",
+      "desc": "灌溉耗水 -20%，生长额外 +8%",
+      "cost_research": 12,
+      "cost_work": 8,
+      "requires": "seedling_substrate",
+      "effects": {
+        "water_use_mult": 0.8,
+        "growth_mult": 1.08
+      }
+    },
+    {
+      "id": "bumper_harvest",
+      "branch": "agronomy",
+      "tier": 3,
+      "name": "丰收优选",
+      "desc": "收获口粮 +25%",
+      "cost_research": 20,
+      "cost_work": 12,
+      "requires": "drip_fertigation",
+      "effects": {
+        "harvest_food_mult": 1.25
+      }
+    },
+    {
+      "id": "insulation_coating",
+      "branch": "climate",
+      "tier": 1,
+      "name": "隔热涂层",
+      "desc": "舱体热损耗 -14%",
+      "cost_research": 6,
+      "cost_work": 4,
+      "requires": "",
+      "effects": {
+        "leak_mult": 0.86
+      }
+    },
+    {
+      "id": "heat_pump_tuning",
+      "branch": "climate",
+      "tier": 2,
+      "name": "热泵调优",
+      "desc": "制热输出 +15%",
+      "cost_research": 12,
+      "cost_work": 8,
+      "requires": "insulation_coating",
+      "effects": {
+        "heat_output_mult": 1.15
+      }
+    },
+    {
+      "id": "climate_nexus",
+      "branch": "climate",
+      "tier": 3,
+      "name": "微气候中枢",
+      "desc": "热损耗额外 -12%，设备磨损 -18%",
+      "cost_research": 20,
+      "cost_work": 12,
+      "requires": "heat_pump_tuning",
+      "effects": {
+        "leak_mult": 0.88,
+        "wear_mult": 0.82
+      }
+    },
+    {
+      "id": "signal_filter",
+      "branch": "comms",
+      "tier": 1,
+      "name": "信号滤波",
+      "desc": "研究速度 +30%",
+      "cost_research": 6,
+      "cost_work": 4,
+      "requires": "",
+      "effects": {
+        "research_rate_mult": 1.3
+      }
+    },
+    {
+      "id": "crew_drills",
+      "branch": "comms",
+      "tier": 2,
+      "name": "队员轮训",
+      "desc": "通讯与维修效率 +15%，工时速度 +15%",
+      "cost_research": 12,
+      "cost_work": 8,
+      "requires": "signal_filter",
+      "effects": {
+        "crew_rate_mult": 1.15,
+        "work_rate_mult": 1.15
+      }
+    },
+    {
+      "id": "deep_space_protocol",
+      "branch": "comms",
+      "tier": 3,
+      "name": "深空协议",
+      "desc": "通讯修复速度 +25%，研究速度 +25%",
+      "cost_research": 20,
+      "cost_work": 12,
+      "requires": "crew_drills",
+      "effects": {
+        "comm_rate_mult": 1.25,
+        "research_rate_mult": 1.25
+      }
+    }
+  ]
+}

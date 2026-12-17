@@ -1,5 +1,50 @@
 extends Node2D
 
+class StatsChart extends Control:
+	var samples: Array = []
+
+	func set_samples(arr: Array) -> void:
+		samples = arr
+		queue_redraw()
+
+	func _draw() -> void:
+		var w := maxf(size.x, 10.0)
+		var h := maxf(size.y, 10.0)
+		draw_rect(Rect2(Vector2.ZERO, Vector2(w, h)), Color(0.04, 0.08, 0.13, 0.96), true)
+		for gy in range(1, 4):
+			var gy_y := h * float(gy) / 4.0
+			draw_line(Vector2(0.0, gy_y), Vector2(w, gy_y), Color(0.26, 0.42, 0.56, 0.35), 1.0)
+		for gx in range(1, 6):
+			var gx_x := w * float(gx) / 6.0
+			draw_line(Vector2(gx_x, 0.0), Vector2(gx_x, h), Color(0.26, 0.42, 0.56, 0.25), 1.0)
+		var n := samples.size()
+		if n < 2:
+			return
+		var max_net := 1.0
+		var max_food := 1.0
+		var max_fault := 1.0
+		for sp in samples:
+			if sp is Dictionary:
+				max_net = maxf(max_net, absf(float(sp.get("net", 0.0))))
+				max_food = maxf(max_food, float(sp.get("food", 0.0)))
+				max_fault = maxf(max_fault, float(sp.get("faults", 0.0)))
+		for i in range(1, n):
+			if not (samples[i - 1] is Dictionary) or not (samples[i] is Dictionary):
+				continue
+			var a: Dictionary = samples[i - 1]
+			var b: Dictionary = samples[i]
+			var x0 := w * float(i - 1) / float(n - 1)
+			var x1 := w * float(i) / float(n - 1)
+			var y0 := h * 0.5 - (float(a.get("net", 0.0)) / max_net) * h * 0.40
+			var y1 := h * 0.5 - (float(b.get("net", 0.0)) / max_net) * h * 0.40
+			draw_line(Vector2(x0, y0), Vector2(x1, y1), Color(0.32, 0.90, 1.0), 2.0)
+			var f0 := h - (float(a.get("food", 0.0)) / max_food) * h * 0.85
+			var f1 := h - (float(b.get("food", 0.0)) / max_food) * h * 0.85
+			draw_line(Vector2(x0, f0), Vector2(x1, f1), Color(0.42, 0.95, 0.62), 2.0)
+			var q0 := h - (float(a.get("faults", 0.0)) / max_fault) * h * 0.85
+			var q1 := h - (float(b.get("faults", 0.0)) / max_fault) * h * 0.85
+			draw_line(Vector2(x0, q0), Vector2(x1, q1), Color(1.0, 0.60, 0.36), 2.0)
+
 @onready var view: GreenhouseView = $GreenhouseView
 @onready var camera: Camera2D = $Camera2D
 @onready var hud_layer: CanvasLayer = $HudLayer
@@ -67,6 +112,16 @@ var _crew_list_box: VBoxContainer
 var _crew_cards: Array[Dictionary] = []
 
 var _btn_scenario: Button
+var _btn_tech: Button
+var _btn_stats: Button
+var _tech_panel: PanelContainer
+var _tech_status_label: Label
+var _tech_count_labels: Dictionary = {}
+var _tech_buttons: Dictionary = {}
+var _stats_panel: PanelContainer
+var _stats_summary_label: Label
+var _stats_history_label: Label
+var _stats_chart: StatsChart
 var _scenario_panel: PanelContainer
 var _scenario_buttons: Array[Button] = []
 var _decision_panel: PanelContainer
@@ -243,6 +298,28 @@ func _unhandled_input(event: InputEvent) -> void:
 				_choose_decision(pick_idx)
 				get_viewport().set_input_as_handled()
 				return
+		if _tech_panel != null and _tech_panel.visible:
+			if ke.keycode >= KEY_1 and ke.keycode <= KEY_4:
+				_unlock_next_in_branch(ke.keycode - KEY_1)
+				get_viewport().set_input_as_handled()
+				return
+			if ke.keycode == KEY_KP_1 or ke.keycode == KEY_KP_2 or ke.keycode == KEY_KP_3 or ke.keycode == KEY_KP_4:
+				_unlock_next_in_branch(ke.keycode - KEY_KP_1)
+				get_viewport().set_input_as_handled()
+				return
+			if ke.keycode == KEY_Y or ke.keycode == KEY_ESCAPE:
+				toggle_tech_panel()
+				get_viewport().set_input_as_handled()
+				return
+			get_viewport().set_input_as_handled()
+			return
+		if _stats_panel != null and _stats_panel.visible:
+			if ke.keycode == KEY_P or ke.keycode == KEY_ESCAPE:
+				toggle_stats_panel()
+				get_viewport().set_input_as_handled()
+				return
+			get_viewport().set_input_as_handled()
+			return
 		if _scenario_panel != null and _scenario_panel.visible:
 			var sc_pick := -1
 			if ke.keycode == KEY_1 or ke.keycode == KEY_KP_1:
@@ -266,7 +343,11 @@ func _unhandled_input(event: InputEvent) -> void:
 				_publish_web_state()
 				get_viewport().set_input_as_handled()
 			KEY_ESCAPE:
-				if _scenario_panel != null and _scenario_panel.visible:
+				if _tech_panel != null and _tech_panel.visible:
+					toggle_tech_panel()
+				elif _stats_panel != null and _stats_panel.visible:
+					toggle_stats_panel()
+				elif _scenario_panel != null and _scenario_panel.visible:
 					toggle_scenario_panel()
 				elif _schedule_panel != null and _schedule_panel.visible:
 					toggle_schedule_panel()
@@ -276,6 +357,12 @@ func _unhandled_input(event: InputEvent) -> void:
 					_publish_web_state()
 			KEY_N:
 				toggle_scenario_panel()
+				get_viewport().set_input_as_handled()
+			KEY_Y:
+				toggle_tech_panel()
+				get_viewport().set_input_as_handled()
+			KEY_P:
+				toggle_stats_panel()
 				get_viewport().set_input_as_handled()
 			KEY_0:
 				_select_tool("inspect")
@@ -584,6 +671,60 @@ func _on_decision_offered_sfx(_event_id: String, _title: String, _desc: String, 
 func _on_scenario_changed(_scenario_id: String, _scenario_name: String) -> void:
 	_refresh_scenario_panel()
 	_refresh_hud()
+
+
+func toggle_tech_panel() -> bool:
+	if _tech_panel == null:
+		return false
+	_tech_panel.visible = not _tech_panel.visible
+	if _tech_panel.visible:
+		if _scenario_panel != null:
+			_scenario_panel.visible = false
+		if _stats_panel != null:
+			_stats_panel.visible = false
+	sfx.play("toggle")
+	_refresh_hud()
+	_publish_web_state()
+	return _tech_panel.visible
+
+
+func toggle_stats_panel() -> bool:
+	if _stats_panel == null:
+		return false
+	_stats_panel.visible = not _stats_panel.visible
+	if _stats_panel.visible:
+		if _scenario_panel != null:
+			_scenario_panel.visible = false
+		if _tech_panel != null:
+			_tech_panel.visible = false
+	sfx.play("toggle")
+	_refresh_hud()
+	_publish_web_state()
+	return _stats_panel.visible
+
+
+func _unlock_tech_action(tech_id: String) -> void:
+	var res := sim.unlock_tech(tech_id)
+	sfx.play("click" if bool(res.get("ok", false)) else "error")
+	_refresh_hud()
+	_publish_web_state()
+
+
+func _unlock_next_in_branch(branch_idx: int) -> void:
+	if branch_idx < 0 or branch_idx >= config_loader.tech_branch_order.size():
+		return
+	var bid := config_loader.tech_branch_order[branch_idx]
+	for tid in config_loader.get_branch_techs(bid):
+		if sim.is_tech_unlocked(tid):
+			continue
+		if bool(sim.can_unlock_tech(tid).get("ok", false)):
+			_unlock_tech_action(tid)
+		else:
+			sfx.play("error")
+			_show_toast("无法解锁：%s" % String(sim.can_unlock_tech(tid).get("reason", "")), true)
+		return
+	sfx.play("error")
+	_show_toast("%s 分支已全部解锁" % String(config_loader.get_branch_name(bid)), false)
 
 
 func toggle_scenario_panel() -> bool:
@@ -927,7 +1068,7 @@ func _build_hud() -> void:
 	_status_strip.anchor_left = 0.0
 	_status_strip.anchor_top = 0.0
 	_status_strip.offset_left = 10
-	_status_strip.offset_right = 850
+	_status_strip.offset_right = 1000
 	_status_strip.offset_top = 64
 	_status_strip.offset_bottom = 100
 	_status_strip.add_theme_stylebox_override("panel", _make_panel_style(Color(0.06, 0.11, 0.18, 0.90), Color(0.30, 0.56, 0.76, 0.76), 7, 8, 4))
@@ -968,10 +1109,20 @@ func _build_hud() -> void:
 	_btn_quick_cook.tooltip_text = "灶台消耗 2 份生鲜烹制 1 份热餐（快捷键 K）"
 	strip_hbox.add_child(_btn_quick_cook)
 
-	_btn_scenario = _make_action_btn("场景[N]", "res://assets/icons/ico_grid.png", false, func(): toggle_scenario_panel(), 104)
-	_btn_scenario.custom_minimum_size = Vector2(104, 26)
+	_btn_scenario = _make_action_btn("场景[N]", "res://assets/icons/ico_grid.png", false, func(): toggle_scenario_panel(), 96)
+	_btn_scenario.custom_minimum_size = Vector2(96, 26)
 	_btn_scenario.tooltip_text = "打开极地场景菜单，切换标准站/寒潮前哨/深冬科研站（快捷键 N）"
 	strip_hbox.add_child(_btn_scenario)
+
+	_btn_tech = _make_action_btn("科技[Y]", "res://assets/icons/ico_gear.png", true, func(): toggle_tech_panel(), 76)
+	_btn_tech.custom_minimum_size = Vector2(76, 26)
+	_btn_tech.tooltip_text = "打开能源/农艺/环控/通讯 4 分支科技升级树（快捷键 Y）"
+	strip_hbox.add_child(_btn_tech)
+
+	_btn_stats = _make_action_btn("统计[P]", "res://assets/icons/ico_grid.png", true, func(): toggle_stats_panel(), 76)
+	_btn_stats.custom_minimum_size = Vector2(76, 26)
+	_btn_stats.tooltip_text = "打开运营统计与趋势面板（快捷键 P）"
+	strip_hbox.add_child(_btn_stats)
 
 	# Collapsible Crew Panel
 	var crew_panel := PanelContainer.new()
@@ -1028,6 +1179,8 @@ func _build_hud() -> void:
 	# --- 2C. SCENARIO MENU (M2-4, toggled with N) & DECISION EVENT MODAL (M2-3) ---
 	_build_scenario_panel()
 	_build_decision_panel()
+	_build_tech_panel()
+	_build_stats_panel()
 
 	# --- 3. OVERLAY LEGEND BAR (BOTTOM-LEFT) ---
 	_legend_panel = PanelContainer.new()
@@ -1655,6 +1808,225 @@ func _refresh_decision_panel() -> void:
 			(b as Button).disabled = not bool((opts2[i] as Dictionary).get("available", true))
 
 
+func _build_tech_panel() -> void:
+	_tech_panel = PanelContainer.new()
+	_tech_panel.anchor_left = 0.5
+	_tech_panel.anchor_right = 0.5
+	_tech_panel.anchor_top = 0.5
+	_tech_panel.anchor_bottom = 0.5
+	_tech_panel.offset_left = -450
+	_tech_panel.offset_right = 450
+	_tech_panel.offset_top = -280
+	_tech_panel.offset_bottom = 280
+	_tech_panel.z_index = 65
+	_tech_panel.add_theme_stylebox_override("panel", _make_panel_style(Color(0.05, 0.11, 0.19, 0.97), Color(0.42, 0.82, 0.98, 0.92), 10, 14, 10))
+	_tech_panel.visible = false
+	_ui_root.add_child(_tech_panel)
+
+	var vbox := VBoxContainer.new()
+	vbox.add_theme_constant_override("separation", 6)
+	_tech_panel.add_child(vbox)
+
+	var title_row := HBoxContainer.new()
+	title_row.add_theme_constant_override("separation", 8)
+	vbox.add_child(title_row)
+	var title := Label.new()
+	title.text = "科技升级树 [Y]"
+	title.add_theme_font_size_override("font_size", 18)
+	title.add_theme_color_override("font_color", Color(1.0, 0.90, 0.48))
+	title_row.add_child(title)
+	_tech_status_label = Label.new()
+	_tech_status_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_tech_status_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	_tech_status_label.add_theme_font_size_override("font_size", 12)
+	_tech_status_label.add_theme_color_override("font_color", Color(0.72, 0.94, 1.0))
+	title_row.add_child(_tech_status_label)
+
+	var hint := Label.new()
+	hint.text = "消耗研究点与工时解锁，立即生效；按 1/2/3/4 解锁对应分支下一项，Esc/Y 关闭。"
+	hint.add_theme_font_size_override("font_size", 11)
+	hint.add_theme_color_override("font_color", Color(0.76, 0.86, 0.96))
+	vbox.add_child(hint)
+
+	var cols := HBoxContainer.new()
+	cols.add_theme_constant_override("separation", 8)
+	cols.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	vbox.add_child(cols)
+	_tech_buttons.clear()
+	_tech_count_labels.clear()
+	for br in config_loader.tech_branches:
+		var bid := String(br.get("id", ""))
+		var bcol := VBoxContainer.new()
+		bcol.add_theme_constant_override("separation", 6)
+		bcol.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		cols.add_child(bcol)
+		var bhead := Label.new()
+		bhead.text = "%s分支" % String(br.get("name", bid))
+		bhead.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		bhead.add_theme_font_size_override("font_size", 14)
+		var bcol_arr: Array = br.get("color", [0.6, 0.9, 1.0]) as Array
+		bhead.add_theme_color_override("font_color", Color(float(bcol_arr[0]), float(bcol_arr[1]), float(bcol_arr[2])))
+		bcol.add_child(bhead)
+		var bcount := Label.new()
+		bcount.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		bcount.add_theme_font_size_override("font_size", 11)
+		bcount.add_theme_color_override("font_color", Color(0.78, 0.88, 0.96))
+		bcol.add_child(bcount)
+		_tech_count_labels[bid] = bcount
+		for tid in config_loader.get_branch_techs(bid):
+			var tdef := config_loader.get_tech(tid)
+			var btn := Button.new()
+			btn.custom_minimum_size = Vector2(198, 128)
+			btn.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			btn.alignment = HORIZONTAL_ALIGNMENT_LEFT
+			btn.add_theme_font_size_override("font_size", 11)
+			_style_button(btn, Color(0.36, 0.78, 0.98, 0.88), 8, 7)
+			btn.tooltip_text = "%s（T%d）：%s" % [String(tdef.get("name", tid)), int(tdef.get("tier", 1)), String(tdef.get("desc", ""))]
+			var bind_tid := tid
+			btn.pressed.connect(func(): _unlock_tech_action(bind_tid))
+			bcol.add_child(btn)
+			_tech_buttons[tid] = btn
+
+	var close_row := HBoxContainer.new()
+	close_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	vbox.add_child(close_row)
+	var close_btn := _make_action_btn("关闭 [Esc]", "", false, func(): toggle_tech_panel(), 120)
+	close_row.add_child(close_btn)
+
+
+func _refresh_tech_panel() -> void:
+	if _tech_panel == null:
+		return
+	if _btn_tech != null:
+		_btn_tech.button_pressed = _tech_panel.visible
+	var ts := sim.get_tech_state()
+	_tech_status_label.text = "研究 %.1f (+%.2f/s) ｜ 工时 %.1f (+%.2f/s) ｜ 已解锁 %d/%d" % [
+		float(ts.get("research_points", 0.0)), float(ts.get("research_rate", 0.0)),
+		float(ts.get("work_hours", 0.0)), float(ts.get("work_rate", 0.0)),
+		int(ts.get("unlocked_count", 0)), int(ts.get("tech_count", 0)),
+	]
+	for br in config_loader.tech_branches:
+		var bid := String(br.get("id", ""))
+		var b_tids := config_loader.get_branch_techs(bid)
+		var done_n := 0
+		for tid in b_tids:
+			if sim.is_tech_unlocked(tid):
+				done_n += 1
+		if _tech_count_labels.has(bid):
+			(_tech_count_labels[bid] as Label).text = "已解锁 %d/%d" % [done_n, b_tids.size()]
+	for item in (ts.get("techs", []) as Array):
+		if not (item is Dictionary):
+			continue
+		var tid := String(item.get("id", ""))
+		if not _tech_buttons.has(tid):
+			continue
+		var btn: Button = _tech_buttons[tid]
+		var unlocked := bool(item.get("unlocked", false))
+		var available := bool(item.get("available", false))
+		var state_txt := "✓ 已解锁" if unlocked else ("★ 可解锁" if available else String(item.get("reason", "未满足")))
+		btn.text = "T%d %s\n研%.0f · 工%.0f\n%s\n[%s]" % [
+			int(item.get("tier", 1)), String(item.get("name", tid)),
+			float(item.get("cost_research", 0.0)), float(item.get("cost_work", 0.0)),
+			String(item.get("desc", "")), state_txt,
+		]
+		btn.disabled = unlocked
+		if unlocked:
+			btn.modulate = Color(0.62, 1.0, 0.72, 1.0)
+		elif available:
+			btn.modulate = Color(1.0, 0.96, 0.78, 1.0)
+		else:
+			btn.modulate = Color(0.72, 0.78, 0.86, 1.0)
+
+
+func _build_stats_panel() -> void:
+	_stats_panel = PanelContainer.new()
+	_stats_panel.anchor_left = 0.5
+	_stats_panel.anchor_right = 0.5
+	_stats_panel.anchor_top = 0.5
+	_stats_panel.anchor_bottom = 0.5
+	_stats_panel.offset_left = -400
+	_stats_panel.offset_right = 400
+	_stats_panel.offset_top = -245
+	_stats_panel.offset_bottom = 245
+	_stats_panel.z_index = 64
+	_stats_panel.add_theme_stylebox_override("panel", _make_panel_style(Color(0.05, 0.11, 0.19, 0.97), Color(0.42, 0.82, 0.98, 0.92), 10, 14, 10))
+	_stats_panel.visible = false
+	_ui_root.add_child(_stats_panel)
+
+	var vbox := VBoxContainer.new()
+	vbox.add_theme_constant_override("separation", 6)
+	_stats_panel.add_child(vbox)
+
+	var title := Label.new()
+	title.text = "运营统计与趋势 [P]"
+	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	title.add_theme_font_size_override("font_size", 18)
+	title.add_theme_color_override("font_color", Color(1.0, 0.90, 0.48))
+	vbox.add_child(title)
+
+	_stats_summary_label = Label.new()
+	_stats_summary_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_stats_summary_label.add_theme_font_size_override("font_size", 12)
+	_stats_summary_label.add_theme_color_override("font_color", Color(0.88, 0.95, 1.0))
+	vbox.add_child(_stats_summary_label)
+
+	var legend := Label.new()
+	legend.text = "趋势图（最近 1 秒采样）：蓝线=电力净收支(W)  绿线=生鲜库存(份)  橙线=累计故障"
+	legend.add_theme_font_size_override("font_size", 11)
+	legend.add_theme_color_override("font_color", Color(0.72, 0.88, 0.98))
+	vbox.add_child(legend)
+
+	_stats_chart = StatsChart.new()
+	_stats_chart.custom_minimum_size = Vector2(752, 138)
+	_stats_chart.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	vbox.add_child(_stats_chart)
+
+	_stats_history_label = Label.new()
+	_stats_history_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_stats_history_label.add_theme_font_size_override("font_size", 11)
+	_stats_history_label.add_theme_color_override("font_color", Color(0.82, 0.92, 0.98))
+	vbox.add_child(_stats_history_label)
+
+	var close_row := HBoxContainer.new()
+	close_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	vbox.add_child(close_row)
+	var close_btn := _make_action_btn("关闭 [Esc]", "", false, func(): toggle_stats_panel(), 120)
+	close_row.add_child(close_btn)
+
+
+func _refresh_stats_panel() -> void:
+	if _stats_panel == null:
+		return
+	if _btn_stats != null:
+		_btn_stats.button_pressed = _stats_panel.visible
+	var ss := sim.get_stats_summary()
+	_stats_summary_label.text = "累计发电 %.1f · 累计耗电 %.1f ｜ 粮食产出 %d · 消耗 %d（其中腐败 %d）｜ 收获 %d 次（口粮 %d）｜ 故障 %d · 维修 %d ｜ 烹餐 %d ｜ 采样 %d" % [
+		float(ss.get("total_power_generated", 0.0)), float(ss.get("total_power_used", 0.0)),
+		int(ss.get("total_food_produced", 0)), int(ss.get("total_food_consumed", 0)), int(ss.get("total_spoiled", 0)),
+		int(ss.get("total_harvested", 0)), int(ss.get("total_harvest_food", 0)),
+		int(ss.get("total_faults", 0)), int(ss.get("total_repairs", 0)),
+		int(ss.get("total_cooked", 0)), int(ss.get("sample_count", 0)),
+	]
+	var hist: Array = ss.get("history", [])
+	var lines: Array[String] = []
+	var start_i := maxi(0, hist.size() - 4)
+	for i in range(start_i, hist.size()):
+		if not (hist[i] is Dictionary):
+			continue
+		var e: Dictionary = hist[i]
+		lines.append("第%d天：电均 %.0f/%.0fW(净%+.0f) ｜ 粮产 %d 耗 %d ｜ 收获 %d ｜ 故障 %d 维修 %d" % [
+			int(e.get("day", 0)), float(e.get("power_gen_avg", 0.0)), float(e.get("power_use_avg", 0.0)),
+			float(e.get("net_avg", 0.0)), int(e.get("food_produced", 0)), int(e.get("food_consumed", 0)),
+			int(e.get("harvests", 0)), int(e.get("faults", 0)), int(e.get("repairs", 0)),
+		])
+	if lines.is_empty():
+		_stats_history_label.text = "尚无日统计（运行 1 秒后开始采样）"
+	else:
+		_stats_history_label.text = "\n".join(lines)
+	if _stats_chart != null:
+		_stats_chart.set_samples(sim.stat_samples)
+
+
 func _build_crew_card(crew_idx: int, cdef: Dictionary) -> Dictionary:
 	var btn := Button.new()
 	btn.focus_mode = Control.FOCUS_NONE
@@ -2227,6 +2599,8 @@ func _refresh_hud() -> void:
 	_refresh_schedule_panel()
 	_refresh_decision_panel()
 	_refresh_scenario_panel()
+	_refresh_tech_panel()
+	_refresh_stats_panel()
 
 	var is_paused := sim.speed_scale <= 0.01
 	_btn_pause.button_pressed = is_paused
@@ -2548,6 +2922,27 @@ func get_hud_state() -> Dictionary:
 		"active_modifiers": sim.get_active_modifier_summaries() if sim else [],
 		"modifier_count": sim.active_modifiers.size() if sim else 0,
 		"scenario_outdoor_delta": sim.scenario_outdoor_temp_delta if sim else 0.0,
+		"tech_panel_open": _tech_panel.visible if _tech_panel else false,
+		"stats_panel_open": _stats_panel.visible if _stats_panel else false,
+		"tech_count": config_loader.tech_order.size() if config_loader else 0,
+		"tech_branch_count": config_loader.tech_branch_order.size() if config_loader else 0,
+		"tech_unlocked_count": sim.unlocked_tech_ids.size() if sim else 0,
+		"tech_unlocked_ids": sim.unlocked_tech_ids.duplicate() if sim else [],
+		"research_points": snappedf(sim.research_points, 0.1) if sim else 0.0,
+		"work_hours": snappedf(sim.work_hours, 0.1) if sim else 0.0,
+		"tech_growth_mult": snappedf(sim.get_tech_mult("growth_mult"), 0.001) if sim else 1.0,
+		"tech_battery_cap_mult": snappedf(sim.get_tech_mult("battery_cap_mult"), 0.001) if sim else 1.0,
+		"tech_power_gen_mult": snappedf(sim.get_tech_mult("power_gen_mult"), 0.001) if sim else 1.0,
+		"tech_leak_mult": snappedf(sim.get_tech_mult("leak_mult"), 0.001) if sim else 1.0,
+		"tech_research_rate_mult": snappedf(sim.get_tech_mult("research_rate_mult"), 0.001) if sim else 1.0,
+		"total_power_generated": snappedf(sim.total_power_generated, 0.01) if sim else 0.0,
+		"total_power_used": snappedf(sim.total_power_used, 0.01) if sim else 0.0,
+		"total_food_produced": sim.total_food_produced if sim else 0,
+		"total_food_consumed": sim.total_food_consumed if sim else 0,
+		"total_food_harvest": sim.total_harvest_food if sim else 0,
+		"total_faults": sim.total_faults if sim else 0,
+		"stat_samples_count": sim.stat_samples.size() if sim else 0,
+		"stat_history_days": sim.stats_history.size() if sim else 0,
 	}
 
 

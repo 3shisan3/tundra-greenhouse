@@ -15,7 +15,7 @@ func _assert(cond: bool, msg: String) -> void:
 
 
 func _initialize() -> void:
-	print("=== tundra-greenhouse headless self-check (M0+M1+M2-1..4 full suite) ===")
+	print("=== tundra-greenhouse headless self-check (M0+M1+M2-1..6 full suite) ===")
 	var loader := ConfigLoader.new()
 	_assert(loader.load_all(), "ConfigLoader.load_all() succeeds")
 	_assert(loader.buildable_ids.size() == 10, "10 buildable modules loaded for M2-2 (got %d)" % loader.buildable_ids.size())
@@ -779,6 +779,105 @@ func _initialize() -> void:
 	_assert(not bool(sim.import_save_state({"version": 99}).get("ok", true)) and sim.current_scenario_id == "deep_winter_lab", "Import rejects incompatible save version without clobbering run")
 	sim.set_scenario("standard_station")
 
+	# 7K. M2-5: 4-branch tech upgrade tree consuming research & work hours with live effects
+	_assert(loader.tech_branch_order == ["energy", "agronomy", "climate", "comms"], "M2-5 loads 4 tech branches energy/agronomy/climate/comms")
+	_assert(loader.tech_order.size() == 12, "M2-5 loads 12 techs across 4 branches (got %d)" % loader.tech_order.size())
+	for br_id in ["energy", "agronomy", "climate", "comms"]:
+		_assert(loader.get_branch_techs(br_id).size() == 3, "Branch %s has 3 tiers" % br_id)
+	sim.reset()
+	var tstate0 := sim.get_tech_state()
+	_assert(int(tstate0["tech_count"]) == 12 and int(tstate0["branch_count"]) == 4 and int(tstate0["unlocked_count"]) == 0, "Tech state starts with 12 techs / 4 branches / 0 unlocked")
+	_assert(sim.research_points >= 11.9 and sim.work_hours >= 11.9, "Scenario starts with 12 research & 12 work-hours (r=%.1f w=%.1f)" % [sim.research_points, sim.work_hours])
+	var cap_before_tech := sim.battery_capacity
+	var unlock_e1 := sim.unlock_tech("energy_cells")
+	_assert(bool(unlock_e1.get("ok", false)) and sim.is_tech_unlocked("energy_cells"), "Unlock tier-1 energy tech succeeds")
+	_assert(sim.research_points < 6.2 and sim.work_hours < 8.2, "Unlock deducts 6 research & 4 work-hours (r=%.1f w=%.1f)" % [sim.research_points, sim.work_hours])
+	_assert(sim.battery_capacity > cap_before_tech * 1.20, "High-density cells raises battery capacity immediately (%.0f -> %.0f)" % [cap_before_tech, sim.battery_capacity])
+	var dup_unlock := sim.unlock_tech("energy_cells")
+	_assert(not bool(dup_unlock.get("ok", true)) and String(dup_unlock.get("reason", "")).contains("已解锁"), "Duplicate tech unlock rejected")
+	var locked_tier2 := sim.unlock_tech("drip_fertigation")
+	_assert(not bool(locked_tier2.get("ok", true)) and String(locked_tier2.get("reason", "")).contains("需先解锁"), "Tier-2 tech requires prerequisite tier-1")
+	sim.research_points = 5.0
+	sim.work_hours = 5.0
+	var poor_tier := sim.unlock_tech("seedling_substrate")
+	_assert(not bool(poor_tier.get("ok", true)) and String(poor_tier.get("reason", "")).contains("研究点不足"), "Unlock rejected when research/work-hours insufficient")
+	# Accrual over time
+	sim.reset()
+	var r_pre := sim.research_points
+	var w_pre := sim.work_hours
+	sim.step(4.0)
+	_assert(sim.research_points > r_pre + 0.3 and sim.work_hours > w_pre + 0.4, "Research points and work-hours accrue over simulation time (r=%.2f w=%.2f)" % [sim.research_points, sim.work_hours])
+	_assert(sim.research_rate_per_sec > 0.05 and sim.work_rate_per_sec > 0.05, "Tech accrual rates exposed (r=%.2f/s w=%.2f/s)" % [sim.research_rate_per_sec, sim.work_rate_per_sec])
+	# Growth effect live
+	sim.reset()
+	var gf_base := float(sim.get_cell_growth_rate(9, 5)["total"])
+	sim.research_points = 200.0
+	sim.work_hours = 200.0
+	_assert(bool(sim.unlock_tech("seedling_substrate").get("ok", false)), "Unlock agronomy tier-1 succeeds with granted resources")
+	var gf_tech := float(sim.get_cell_growth_rate(9, 5)["total"])
+	_assert(gf_tech > gf_base * 1.08, "Seedling substrate boosts live crop growth factor (%.3f -> %.3f)" % [gf_base, gf_tech])
+	# Power gen effect live
+	sim.reset()
+	sim.research_points = 200.0
+	sim.work_hours = 200.0
+	var gen_base := sim.power_gen
+	_assert(bool(sim.unlock_tech("energy_cells").get("ok", false)) and bool(sim.unlock_tech("reactor_tuning").get("ok", false)), "Unlock energy tier-1+2")
+	_assert(sim.power_gen > gen_base * 1.15, "Reactor tuning raises live power generation (%.1f -> %.1f)" % [gen_base, sim.power_gen])
+	# Unlock everything and check multipliers stack
+	for tid_all in loader.tech_order:
+		if not sim.is_tech_unlocked(tid_all):
+			sim.unlock_tech(tid_all)
+	_assert(sim.unlocked_tech_ids.size() == 12, "All 12 techs unlockable in order (got %d)" % sim.unlocked_tech_ids.size())
+	_assert(absf(sim.get_tech_mult("growth_mult") - 1.12 * 1.08) < 0.001, "Agronomy growth multipliers stack (%.3f)" % sim.get_tech_mult("growth_mult"))
+	_assert(absf(sim.get_tech_mult("water_use_mult") - 0.80) < 0.001 and sim.get_tech_mult("harvest_food_mult") > 1.24, "Agronomy water saving & harvest bonus active")
+	_assert(sim.get_tech_mult("power_use_mult") < 0.87 and sim.get_tech_mult("leak_mult") < 0.77 and sim.get_tech_mult("wear_mult") < 0.83, "Energy/climate tech multipliers active")
+	_assert(sim.get_tech_mult("research_rate_mult") > 1.6 and sim.get_tech_mult("comm_rate_mult") > 1.24, "Comms tech research/comm multipliers active")
+	var harvest_boost_res := {}
+	sim.grid.crop_progress[sim.grid.idx(10, 6)] = 1.0
+	var crop_base_yield := int(loader.get_crop(sim.grid.crop_ids[sim.grid.idx(10, 6)]).get("yield_food", 6))
+	harvest_boost_res = sim.try_harvest(10, 6)
+	_assert(bool(harvest_boost_res.get("ok", false)) and int(harvest_boost_res.get("food", 0)) >= int(ceil(crop_base_yield * 1.25)), "Bumper harvest boosts yielded food (%d -> %d)" % [crop_base_yield, int(harvest_boost_res.get("food", 0))])
+
+	# 7L. M2-6: Operations statistics & trend sampling (power, food, harvest, faults, repairs)
+	sim.reset()
+	var stats0 := sim.get_stats_summary()
+	_assert(int(stats0["sample_count"]) == 0 and float(stats0["total_power_generated"]) == 0.0, "Stats start clean after reset")
+	sim.step(2.4)
+	var stats1 := sim.get_stats_summary()
+	_assert(float(stats1["total_power_generated"]) > 0.0 and float(stats1["total_power_used"]) > 0.0, "Power generation/use totals accumulate (gen=%.2f use=%.2f)" % [float(stats1["total_power_generated"]), float(stats1["total_power_used"])])
+	_assert(int(stats1["sample_count"]) >= 2 and int(stats1["history_days"]) >= 1, "Trend samples and daily history recorded (samples=%d days=%d)" % [int(stats1["sample_count"]), int(stats1["history_days"])])
+	var hist_entry: Dictionary = (stats1["history"] as Array)[0]
+	_assert(float(hist_entry.get("power_gen_avg", 0.0)) > 0.0 and float(hist_entry.get("power_use_avg", 0.0)) > 0.0, "Daily history records average power gen/use")
+	sim.grid.crop_progress[sim.grid.idx(10, 6)] = 1.0
+	var harvest_res2 := sim.try_harvest(10, 6)
+	var stats2 := sim.get_stats_summary()
+	_assert(int(stats2["total_food_produced"]) >= int(harvest_res2.get("food", 0)) and int(stats2["total_harvested"]) >= 1, "Harvest updates food-produced & harvest stats (%d)" % int(stats2["total_food_produced"]))
+	var fault_before_s := sim.total_faults
+	var fault_res := sim.trigger_module_fault(8, 6)
+	_assert(bool(fault_res.get("ok", false)) and sim.total_faults == fault_before_s + 1, "Fault event increments total_faults statistic")
+	sim.materials = 120
+	var rep_res2 := sim.try_repair_module(8, 6)
+	_assert(bool(rep_res2.get("ok", false)) and sim.total_repairs >= 1, "Repair event increments total_repairs statistic")
+	sim.hot_meals = 2
+	sim.food = 20
+	var cook_stats := sim.try_cook_hot_meal(false)
+	var stats3 := sim.get_stats_summary()
+	_assert(bool(cook_stats.get("ok", false)) and int(stats3["total_food_consumed"]) >= 2, "Cooking raw food increments consumed statistic (%d)" % int(stats3["total_food_consumed"]))
+	sim.step(2.2)
+	_assert(sim.stat_samples.size() >= 4 and int(sim.get_stats_summary()["sample_count"]) >= 4, "Trend sample ring keeps accumulating (size=%d)" % sim.stat_samples.size())
+	# Save/load roundtrip preserves tech & statistics
+	sim.reset()
+	sim.research_points = 30.0
+	sim.work_hours = 30.0
+	sim.unlock_tech("energy_cells")
+	sim.step(2.3)
+	var saved_tech := sim.export_save_state()
+	sim.reset()
+	var imp_tech := sim.import_save_state(saved_tech)
+	_assert(bool(imp_tech.get("ok", false)) and sim.is_tech_unlocked("energy_cells") and sim.unlocked_tech_ids.size() == 1, "Save/load restores unlocked techs")
+	_assert(float(imp_tech.get("ok", false)) and sim.research_points > 23.0 and sim.work_hours > 25.0, "Save/load restores research & work-hours (r=%.1f w=%.1f)" % [sim.research_points, sim.work_hours])
+	_assert(sim.stat_samples.size() >= 1 and sim.get_stats_summary()["history_days"] >= 1, "Save/load restores stats samples and daily history")
+
 	# 8. Queue Main scene for frame-1 HUD, Overlay, Pause Mask, Schedule Panel, Crew Collapse & SFX integration (M0-4 / M0-5 / M1-3 / M1-4)
 	var main_packed: PackedScene = load("res://scenes/main.tscn")
 	_assert(main_packed != null, "Main scene loads cleanly")
@@ -908,6 +1007,33 @@ func _process(_delta: float) -> bool:
 		_main_node.call("_refresh_hud")
 		var st_m2_dec2: Dictionary = _main_node.call("get_hud_state")
 		_assert(not bool(st_m2_dec2.get("decision_pending", true)) and int(st_m2_dec2.get("decision_choice_count", 0)) >= 1 and int(st_m2_dec2.get("modifier_count", 0)) >= 1, "HUD choice resolves decision and applies ongoing modifier")
+
+		# M2-5 / M2-6 HUD hooks: tech tree panel & unlock, stats panel & live sampling
+		_main_node.sim.reset()
+		_main_node.call("_refresh_hud")
+		var st_tk0: Dictionary = _main_node.call("get_hud_state")
+		_assert(int(st_tk0.get("tech_count", 0)) == 12 and int(st_tk0.get("tech_branch_count", 0)) == 4 and int(st_tk0.get("tech_unlocked_count", -1)) == 0, "HUD reports 12 techs / 4 branches / 0 unlocked")
+		_assert(float(st_tk0.get("research_points", 0.0)) >= 11.9 and float(st_tk0.get("work_hours", 0.0)) >= 11.9, "HUD exposes research points & work hours")
+		_main_node.call("toggle_tech_panel")
+		var st_tk1: Dictionary = _main_node.call("get_hud_state")
+		_assert(bool(st_tk1.get("tech_panel_open", false)), "toggle_tech_panel opens tech tree panel")
+		_main_node.call("_unlock_next_in_branch", 0)
+		var st_tk2: Dictionary = _main_node.call("get_hud_state")
+		_assert(int(st_tk2.get("tech_unlocked_count", 0)) == 1 and (st_tk2.get("tech_unlocked_ids", []) as Array).has("energy_cells"), "HUD branch shortcut unlocks energy tier-1 tech")
+		_assert(float(st_tk2.get("tech_battery_cap_mult", 1.0)) > 1.2, "HUD tech unlock applies live battery capacity multiplier")
+		_main_node.call("toggle_tech_panel")
+		var st_tk3: Dictionary = _main_node.call("get_hud_state")
+		_assert(not bool(st_tk3.get("tech_panel_open", true)), "toggle_tech_panel closes tech tree panel")
+		_main_node.call("toggle_stats_panel")
+		var st_st1: Dictionary = _main_node.call("get_hud_state")
+		_assert(bool(st_st1.get("stats_panel_open", false)), "toggle_stats_panel opens stats & trend panel")
+		_main_node.sim.step(2.2)
+		_main_node.call("_refresh_hud")
+		var st_st2: Dictionary = _main_node.call("get_hud_state")
+		_assert(float(st_st2.get("total_power_generated", 0.0)) > 0.0 and int(st_st2.get("stat_samples_count", 0)) >= 2 and int(st_st2.get("stat_history_days", 0)) >= 1, "Stats panel exposes live power totals, samples and daily history")
+		_main_node.call("toggle_stats_panel")
+		var st_st3: Dictionary = _main_node.call("get_hud_state")
+		_assert(not bool(st_st3.get("stats_panel_open", true)), "toggle_stats_panel closes stats panel")
 
 		root.remove_child(_main_node)
 		_main_node.free()

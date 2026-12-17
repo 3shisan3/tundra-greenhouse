@@ -16,6 +16,7 @@ signal meal_cooked(hot_meals_total: int, raw_used: int)
 signal decision_offered(event_id: String, title: String, desc: String, options: Array)
 signal decision_resolved(event_id: String, option_label: String, summary: String)
 signal scenario_changed(scenario_id: String, scenario_name: String)
+signal tech_unlocked(tech_id: String, tech_name: String)
 
 const DUTY_ORDER: Array[String] = ["farm", "cook", "repair", "comm", "rest"]
 const DUTY_NAMES := {
@@ -127,6 +128,25 @@ var decision_history: Array[Dictionary] = []
 var active_modifiers: Array[Dictionary] = []
 var decision_triggered_count: int = 0
 var decisions_resolved_count: int = 0
+
+# M2-5 Tech tree resources & unlocked techs
+var research_points: float = 12.0
+var work_hours: float = 12.0
+var unlocked_tech_ids: Array[String] = []
+var research_rate_per_sec: float = 0.0
+var work_rate_per_sec: float = 0.0
+
+# M2-6 Operations statistics & trend samples
+var total_power_generated: float = 0.0
+var total_power_used: float = 0.0
+var total_food_produced: int = 0
+var total_food_consumed: int = 0
+var total_harvest_food: int = 0
+var total_faults: int = 0
+var stats_history: Array[Dictionary] = []
+var stat_samples: Array[Dictionary] = []
+var stat_sample_timer: float = 0.0
+var day_stat_accum: Dictionary = {}
 
 # Telemetry & outcome
 var avg_indoor_temp: float = 12.0
@@ -257,6 +277,26 @@ func reset() -> void:
 	active_modifiers.clear()
 	decision_triggered_count = 0
 	decisions_resolved_count = 0
+
+	# M2-5 Tech tree reset
+	var tech_start: Dictionary = config_loader.tech_config.get("starting_resources", {})
+	research_points = float(tech_start.get("research_points", 12.0))
+	work_hours = float(tech_start.get("work_hours", 12.0))
+	unlocked_tech_ids.clear()
+	research_rate_per_sec = 0.0
+	work_rate_per_sec = 0.0
+
+	# M2-6 Statistics reset
+	total_power_generated = 0.0
+	total_power_used = 0.0
+	total_food_produced = 0
+	total_food_consumed = 0
+	total_harvest_food = 0
+	total_faults = 0
+	stats_history.clear()
+	stat_samples.clear()
+	stat_sample_timer = 0.0
+	day_stat_accum = {"day": 1, "power_gen_sum": 0.0, "power_use_sum": 0.0, "samples": 0, "food_produced": 0, "food_consumed": 0, "harvests": 0, "faults": 0, "repairs": 0}
 
 	day = 1
 	slot_index = 0
@@ -1031,6 +1071,196 @@ func set_scenario(scenario_id: String) -> bool:
 	return true
 
 
+# --- M2-5 Tech Tree (4 branches: energy / agronomy / climate / comms) ---
+
+func get_tech_mult(key: String) -> float:
+	var mult := 1.0
+	for tid in unlocked_tech_ids:
+		var tdef: Dictionary = config_loader.get_tech(tid)
+		if tdef.is_empty():
+			continue
+		var eff: Dictionary = tdef.get("effects", {})
+		if eff.has(key):
+			mult *= float(eff[key])
+	return mult
+
+
+func is_tech_unlocked(tech_id: String) -> bool:
+	return unlocked_tech_ids.has(tech_id)
+
+
+func can_unlock_tech(tech_id: String) -> Dictionary:
+	var tdef := config_loader.get_tech(tech_id)
+	if tdef.is_empty():
+		return {"ok": false, "reason": "未知科技"}
+	if unlocked_tech_ids.has(tech_id):
+		return {"ok": false, "reason": "已解锁"}
+	var req_id := String(tdef.get("requires", ""))
+	if not req_id.is_empty() and not unlocked_tech_ids.has(req_id):
+		var req_def := config_loader.get_tech(req_id)
+		return {"ok": false, "reason": "需先解锁：%s" % String(req_def.get("name", req_id))}
+	var cost_r := float(tdef.get("cost_research", 0))
+	var cost_w := float(tdef.get("cost_work", 0))
+	if research_points + 0.0001 < cost_r:
+		return {"ok": false, "reason": "研究点不足（需 %.0f，现有 %.1f）" % [cost_r, research_points]}
+	if work_hours + 0.0001 < cost_w:
+		return {"ok": false, "reason": "工时不足（需 %.0f，现有 %.1f）" % [cost_w, work_hours]}
+	return {"ok": true, "reason": ""}
+
+
+func unlock_tech(tech_id: String) -> Dictionary:
+	var chk := can_unlock_tech(tech_id)
+	if not bool(chk.get("ok", false)):
+		if game_outcome == "playing":
+			toast_message.emit("无法解锁科技：%s" % String(chk.get("reason", "")), true)
+		return {"ok": false, "reason": String(chk.get("reason", ""))}
+	var tdef := config_loader.get_tech(tech_id)
+	var cost_r := float(tdef.get("cost_research", 0))
+	var cost_w := float(tdef.get("cost_work", 0))
+	research_points = maxf(0.0, research_points - cost_r)
+	work_hours = maxf(0.0, work_hours - cost_w)
+	unlocked_tech_ids.append(tech_id)
+	var tname := String(tdef.get("name", tech_id))
+	_field_dirty = true
+	_recompute_power_and_capacity()
+	_recompute_light_and_humidity()
+	_update_telemetry()
+	tech_unlocked.emit(tech_id, tname)
+	toast_message.emit("科技解锁：%s（%s）" % [tname, String(config_loader.get_branch_name(String(tdef.get("branch", ""))))], false)
+	state_changed.emit()
+	return {"ok": true, "tech_id": tech_id, "name": tname, "research_left": research_points, "work_left": work_hours}
+
+
+func get_tech_state() -> Dictionary:
+	var items: Array = []
+	for tid in config_loader.tech_order:
+		var tdef: Dictionary = config_loader.techs[tid]
+		var chk := can_unlock_tech(tid)
+		items.append({
+			"id": tid,
+			"branch": String(tdef.get("branch", "")),
+			"branch_name": config_loader.get_branch_name(String(tdef.get("branch", ""))),
+			"tier": int(tdef.get("tier", 1)),
+			"name": String(tdef.get("name", tid)),
+			"desc": String(tdef.get("desc", "")),
+			"cost_research": float(tdef.get("cost_research", 0)),
+			"cost_work": float(tdef.get("cost_work", 0)),
+			"requires": String(tdef.get("requires", "")),
+			"unlocked": unlocked_tech_ids.has(tid),
+			"available": bool(chk.get("ok", false)),
+			"reason": String(chk.get("reason", "")),
+		})
+	return {
+		"research_points": research_points,
+		"work_hours": work_hours,
+		"research_rate": research_rate_per_sec,
+		"work_rate": work_rate_per_sec,
+		"unlocked_ids": unlocked_tech_ids.duplicate(),
+		"unlocked_count": unlocked_tech_ids.size(),
+		"tech_count": config_loader.tech_order.size(),
+		"branch_count": config_loader.tech_branch_order.size(),
+		"branches": config_loader.tech_branches.duplicate(true),
+		"techs": items,
+	}
+
+
+func _step_tech_progress(dt: float) -> void:
+	if game_outcome != "playing":
+		return
+	var tc: Dictionary = config_loader.tech_config
+	var comm_n := 0
+	var working_n := 0
+	for ag in crew_agents:
+		if not bool(ag.get("alive", true)):
+			continue
+		var duty := String(ag.get("active_duty", ""))
+		if duty == "comm":
+			comm_n += 1
+		if duty in ["farm", "cook", "repair", "comm"]:
+			working_n += 1
+	var base_r := float(tc.get("base_research_per_sec", 0.10))
+	var per_crew_r := float(tc.get("crew_research_per_sec", 0.10))
+	var base_w := float(tc.get("base_work_per_sec", 0.12))
+	var per_crew_w := float(tc.get("crew_work_per_sec", 0.22))
+	research_rate_per_sec = (base_r + float(comm_n) * per_crew_r) * get_tech_mult("research_rate_mult")
+	work_rate_per_sec = (base_w + float(working_n) * per_crew_w) * get_tech_mult("work_rate_mult")
+	research_points += research_rate_per_sec * dt
+	work_hours += work_rate_per_sec * dt
+
+
+# --- M2-6 Operations Statistics & Trends ---
+
+func _reset_day_stat_accum() -> void:
+	day_stat_accum = {"day": day, "power_gen_sum": 0.0, "power_use_sum": 0.0, "samples": 0, "food_produced": 0, "food_consumed": 0, "harvests": 0, "faults": 0, "repairs": 0}
+
+
+func _add_day_stat(key: String, amount: int) -> void:
+	if day_stat_accum.is_empty() or int(day_stat_accum.get("day", 0)) != day:
+		_reset_day_stat_accum()
+	day_stat_accum[key] = int(day_stat_accum.get(key, 0)) + amount
+
+
+func _record_stat_sample() -> void:
+	stat_samples.append({
+		"day": day,
+		"power_gen": snappedf(power_gen, 0.1),
+		"power_use": snappedf(power_use, 0.1),
+		"net": snappedf(net_power, 0.1),
+		"food": food,
+		"harvested": total_harvested,
+		"faults": total_faults,
+		"repairs": total_repairs,
+		"research": snappedf(research_points, 0.1),
+		"work": snappedf(work_hours, 0.1),
+		"comm": snappedf(comm_repair_pct, 0.1),
+		"avg_temp": snappedf(avg_indoor_temp, 0.1),
+	})
+	if stat_samples.size() > 48:
+		stat_samples.remove_at(0)
+	if day_stat_accum.is_empty() or int(day_stat_accum.get("day", 0)) != day:
+		_reset_day_stat_accum()
+	day_stat_accum["power_gen_sum"] = float(day_stat_accum.get("power_gen_sum", 0.0)) + power_gen
+	day_stat_accum["power_use_sum"] = float(day_stat_accum.get("power_use_sum", 0.0)) + power_use
+	day_stat_accum["samples"] = int(day_stat_accum.get("samples", 0)) + 1
+	var ns := maxi(int(day_stat_accum["samples"]), 1)
+	var entry := {
+		"day": day,
+		"power_gen_avg": snappedf(float(day_stat_accum["power_gen_sum"]) / float(ns), 0.1),
+		"power_use_avg": snappedf(float(day_stat_accum["power_use_sum"]) / float(ns), 0.1),
+		"net_avg": snappedf((float(day_stat_accum["power_gen_sum"]) - float(day_stat_accum["power_use_sum"])) / float(ns), 0.1),
+		"food_produced": int(day_stat_accum.get("food_produced", 0)),
+		"food_consumed": int(day_stat_accum.get("food_consumed", 0)),
+		"harvests": int(day_stat_accum.get("harvests", 0)),
+		"faults": int(day_stat_accum.get("faults", 0)),
+		"repairs": int(day_stat_accum.get("repairs", 0)),
+	}
+	if stats_history.is_empty() or int(stats_history[stats_history.size() - 1].get("day", 0)) != day:
+		stats_history.append(entry)
+		if stats_history.size() > 30:
+			stats_history.remove_at(0)
+	else:
+		stats_history[stats_history.size() - 1] = entry
+
+
+func get_stats_summary() -> Dictionary:
+	return {
+		"total_power_generated": snappedf(total_power_generated, 0.01),
+		"total_power_used": snappedf(total_power_used, 0.01),
+		"total_food_produced": total_food_produced,
+		"total_food_consumed": total_food_consumed,
+		"total_harvest_food": total_harvest_food,
+		"total_harvested": total_harvested,
+		"total_faults": total_faults,
+		"total_repairs": total_repairs,
+		"total_spoiled": total_spoiled_food,
+		"total_cooked": total_cooked_batches,
+		"history": stats_history.duplicate(true),
+		"samples": stat_samples.duplicate(true),
+		"sample_count": stat_samples.size(),
+		"history_days": stats_history.size(),
+	}
+
+
 # --- M2-3/M2-4 Save & Load State (scenario, deadline, decisions, ongoing modifiers, grid) ---
 
 func export_save_state() -> Dictionary:
@@ -1059,6 +1289,12 @@ func export_save_state() -> Dictionary:
 		"pending_decision_id": pending_decision_id,
 		"decision_timer": decision_timer,
 		"decisions_resolved_count": decisions_resolved_count,
+		"research_points": research_points, "work_hours": work_hours,
+		"unlocked_tech_ids": unlocked_tech_ids.duplicate(),
+		"total_power_generated": total_power_generated, "total_power_used": total_power_used,
+		"total_food_produced": total_food_produced, "total_food_consumed": total_food_consumed,
+		"total_harvest_food": total_harvest_food, "total_faults": total_faults,
+		"stats_history": stats_history.duplicate(true), "stat_samples": stat_samples.duplicate(true),
 		"bounds": {"width": g.width, "height": g.height},
 		"grid": {
 			"terrain": Array(g.terrain),
@@ -1181,6 +1417,35 @@ func import_save_state(data: Dictionary) -> Dictionary:
 	decision_timer = float(data.get("decision_timer", decision_interval_sec))
 	decisions_resolved_count = int(data.get("decisions_resolved_count", 0))
 	decision_triggered_count = decisions_resolved_count + (1 if decision_pending else 0)
+
+	research_points = float(data.get("research_points", research_points))
+	work_hours = float(data.get("work_hours", work_hours))
+	unlocked_tech_ids.clear()
+	var ut_raw: Variant = data.get("unlocked_tech_ids", [])
+	if ut_raw is Array:
+		for tid_raw in (ut_raw as Array):
+			var tid_s := String(tid_raw)
+			if config_loader.techs.has(tid_s) and not unlocked_tech_ids.has(tid_s):
+				unlocked_tech_ids.append(tid_s)
+	total_power_generated = float(data.get("total_power_generated", 0.0))
+	total_power_used = float(data.get("total_power_used", 0.0))
+	total_food_produced = int(data.get("total_food_produced", 0))
+	total_food_consumed = int(data.get("total_food_consumed", 0))
+	total_harvest_food = int(data.get("total_harvest_food", 0))
+	total_faults = int(data.get("total_faults", 0))
+	stats_history.clear()
+	var sh_raw: Variant = data.get("stats_history", [])
+	if sh_raw is Array:
+		for e in (sh_raw as Array):
+			if e is Dictionary:
+				stats_history.append((e as Dictionary).duplicate(true))
+	stat_samples.clear()
+	var ss_raw: Variant = data.get("stat_samples", [])
+	if ss_raw is Array:
+		for e in (ss_raw as Array):
+			if e is Dictionary:
+				stat_samples.append((e as Dictionary).duplicate(true))
+	_reset_day_stat_accum()
 
 	var crew_raw: Variant = data.get("crew", [])
 	if crew_raw is Array and (crew_raw as Array).size() == crew_agents.size():
@@ -1360,6 +1625,8 @@ func try_cook_hot_meal(by_crew: bool = false) -> Dictionary:
 	var used := consume_fresh_food(raw_cost)
 	if used < raw_cost:
 		return {"ok": false, "reason": "生鲜扣减失败"}
+	total_food_consumed += used
+	_add_day_stat("food_consumed", used)
 	hot_meals = mini(max_meals, hot_meals + 1)
 	total_cooked_batches += 1
 	hot_meal_freshness = minf(100.0, hot_meal_freshness + 30.0)
@@ -1398,6 +1665,8 @@ func _step_food_spoilage(dt: float) -> void:
 		fresh_lots = kept
 		_sync_food_from_lots()
 		if spoiled_total > 0:
+			total_food_consumed += spoiled_total
+			_add_day_stat("food_consumed", spoiled_total)
 			toast_message.emit("食材腐败：%s 过期损失 %d 份（开启冷储可延缓）" % [spoiled_names[0], spoiled_total], true)
 
 	if hot_meals > 0:
@@ -1407,6 +1676,8 @@ func _step_food_spoilage(dt: float) -> void:
 		if hot_meal_freshness <= 0.0:
 			hot_meals = maxi(0, hot_meals - 1)
 			total_spoiled_food += 1
+			total_food_consumed += 1
+			_add_day_stat("food_consumed", 1)
 			hot_meal_freshness = 70.0 if hot_meals > 0 else 100.0
 			food_spoiled.emit("保温热餐", 1)
 			toast_message.emit("热餐超时变质 -1（注意及时食用）", true)
@@ -1504,6 +1775,8 @@ func trigger_module_fault(x: int, y: int) -> Dictionary:
 	var mod := config_loader.get_module(mid)
 	grid.module_durability[i] = 0.0
 	grid.module_faulted[i] = 1
+	total_faults += 1
+	_add_day_stat("faults", 1)
 	_field_dirty = true
 	_recompute_power_and_capacity()
 	_recompute_light_and_humidity()
@@ -1565,6 +1838,7 @@ func try_repair_module(x: int, y: int, by_crew: bool = false) -> Dictionary:
 	grid.module_durability[i] = 100.0
 	grid.module_faulted[i] = 0
 	total_repairs += 1
+	_add_day_stat("repairs", 1)
 	_field_dirty = true
 	_recompute_power_and_capacity()
 	_recompute_light_and_humidity()
@@ -1617,8 +1891,12 @@ func try_harvest(x: int, y: int) -> Dictionary:
 		return {"ok": false, "reason": "作物尚未成熟（%d%%）" % int(grid.crop_progress[i] * 100.0)}
 	var cid := grid.crop_ids[i]
 	var crop := config_loader.get_crop(cid)
-	var food_gain := int(crop.get("yield_food", 6))
+	var food_gain := maxi(1, int(round(float(int(crop.get("yield_food", 6))) * get_tech_mult("harvest_food_mult"))))
 	var mat_gain := int(crop.get("yield_materials", 4))
+	total_food_produced += food_gain
+	total_harvest_food += food_gain
+	_add_day_stat("food_produced", food_gain)
+	_add_day_stat("harvests", 1)
 	var crop_name := String(crop.get("name", cid))
 	add_fresh_food(cid, food_gain, 100.0)
 	materials += mat_gain
@@ -1769,6 +2047,11 @@ func step(delta: float) -> void:
 		is_brownout = false
 		power_efficiency = 1.0
 
+	# 2B. Power statistics & tech research/work accrual (M2-5 / M2-6)
+	total_power_generated += maxf(0.0, power_gen) * dt * 0.35
+	total_power_used += maxf(0.0, power_use) * dt * 0.35
+	_step_tech_progress(dt)
+
 	# 3. Module wear & fault transition (M1-3 + M1-5 event wear surge)
 	_step_module_maintenance(dt)
 
@@ -1791,6 +2074,12 @@ func step(delta: float) -> void:
 
 	# 6. Crew needs, scheduled duties, pathfinding & comm tower repair (M1-4 + M1-6)
 	_step_crew(dt)
+
+	# 6B. Trend sampling (M2-6)
+	stat_sample_timer += dt
+	while stat_sample_timer >= 1.0:
+		stat_sample_timer -= 1.0
+		_record_stat_sample()
 
 	# 7. Telemetry & Win/Loss evaluation
 	_update_telemetry()
@@ -1857,11 +2146,13 @@ func _step_module_maintenance(dt: float) -> void:
 				if event_state == "active" and current_event_id == "polar_storm":
 					stress = 1.50
 
-		var ev_wear := get_event_wear_mult() * scenario_wear_mult * get_modifier_mult("wear_mult")
+		var ev_wear := get_event_wear_mult() * scenario_wear_mult * get_modifier_mult("wear_mult") * get_tech_mult("wear_mult")
 		var next_dur := maxf(0.0, grid.module_durability[i] - base_wear * stress * ev_wear * dt)
 		grid.module_durability[i] = next_dur
 		if next_dur <= 0.0 and grid.module_faulted[i] == 0:
 			grid.module_faulted[i] = 1
+			total_faults += 1
+			_add_day_stat("faults", 1)
 			_field_dirty = true
 			var cx := i % grid.width
 			var cy := i / grid.width
@@ -1903,9 +2194,11 @@ func _recompute_power_and_capacity() -> void:
 		w_save += float(mod.get("water_save_ratio", 0.0))
 	if cold_storage_enabled:
 		use += float(food_rules.get("cold_storage_power_use", 2.0))
-	use *= get_modifier_mult("power_use_mult")
+	use *= get_modifier_mult("power_use_mult") * get_tech_mult("power_use_mult")
 	gen = maxf(6.0, gen + get_event_power_gen_delta() + get_modifier_sum("power_gen_delta"))
+	gen *= get_tech_mult("power_gen_mult")
 	use *= get_event_power_use_mult()
+	cap *= get_tech_mult("battery_cap_mult")
 	power_gen = gen
 	power_use = use
 	net_power = gen - use
@@ -2167,7 +2460,7 @@ func _step_thermal(dt: float) -> void:
 					heat_out *= 0.88
 			if mid == "battery" and net_power < 0.0 and battery_charge > 0.1:
 				heat_out *= 1.7
-			heat_out *= get_modifier_mult("heat_output_mult")
+			heat_out *= get_modifier_mult("heat_output_mult") * get_tech_mult("heat_output_mult")
 			var heat_rad := int(mod.get("heat_radius", 0))
 			if heat_out <= 0.0 or heat_rad <= 0:
 				continue
@@ -2232,7 +2525,7 @@ func _step_thermal(dt: float) -> void:
 			var touches_wall := bool(exp["touches_wall"])
 			var b_mult := float(exp["leak_mult"])
 			var leak := outdoor_leak_rate * night_mult + (wall_leak_rate * b_mult * night_mult * ev_leak_mult if touches_wall else 0.0)
-			leak *= scenario_wall_leak_mult * get_modifier_mult("leak_mult")
+			leak *= scenario_wall_leak_mult * get_modifier_mult("leak_mult") * get_tech_mult("leak_mult")
 			var after_leak := lerpf(diffused, outdoor, clampf(leak * dt, 0.0, 0.35))
 			total_loss += maxf(0.0, diffused - after_leak) / maxf(dt, 0.01)
 			grid.temperature[i] = clampf(after_leak, min_temp, max_temp)
@@ -2289,7 +2582,7 @@ func compute_crop_growth_factors(cell_idx: int) -> Dictionary:
 	var tend_bonus := float(crew_rules.get("farm_tend_bonus", 0.35))
 	var tend_factor := (1.0 + tend_bonus) if grid.planter_tended_timer[cell_idx] > 0.0 else 1.0
 
-	var total_factor := temp_factor * light_factor * hum_factor * co2_factor * water_factor * tend_factor * get_modifier_mult("growth_mult")
+	var total_factor := temp_factor * light_factor * hum_factor * co2_factor * water_factor * tend_factor * get_modifier_mult("growth_mult") * get_tech_mult("growth_mult")
 	return {
 		"total": total_factor,
 		"temp": temp_factor,
@@ -2334,7 +2627,7 @@ func _step_crops(dt: float) -> void:
 				grid.crop_frost_damage[i] = minf(1.0, grid.crop_frost_damage[i] + dt * 0.04)
 			continue
 		var crop_w_mult := float(crop.get("water_use_mult", 1.0))
-		var eff_w_rate := water_use_rate * crop_w_mult * (1.0 - water_save_ratio) * get_modifier_mult("water_use_mult")
+		var eff_w_rate := water_use_rate * crop_w_mult * (1.0 - water_save_ratio) * get_modifier_mult("water_use_mult") * get_tech_mult("water_use_mult")
 		water = maxf(0.0, water - eff_w_rate * dt)
 		var grow_sec := maxf(float(crop.get("growth_days", 1.5)) * day_sec, 10.0)
 		var delta_prog := (dt / grow_sec) * float(factors["total"])
@@ -2449,8 +2742,8 @@ func _step_crew(dt: float) -> void:
 	var m_rec := float(crew_rules.get("morale_recovery_per_sec", 0.16))
 	var m_cold := float(crew_rules.get("morale_cold_penalty", 0.65))
 	var m_hungry := float(crew_rules.get("morale_hungry_penalty", 0.75))
-	var repair_rate := float(crew_rules.get("comm_repair_rate_per_sec", 0.24))
-	var mod_repair_rate := float(crew_rules.get("module_repair_rate_per_sec", 28.0))
+	var repair_rate := float(crew_rules.get("comm_repair_rate_per_sec", 0.24)) * get_tech_mult("comm_rate_mult")
+	var mod_repair_rate := float(crew_rules.get("module_repair_rate_per_sec", 28.0)) * get_tech_mult("crew_rate_mult")
 	var cook_batch_sec := float(crew_rules.get("cook_batch_sec", 5.5))
 	var max_meals := int(crew_rules.get("max_hot_meals", 12))
 
@@ -2651,6 +2944,8 @@ func _step_crew(dt: float) -> void:
 					detail = "享用热餐"
 				elif food >= eat_cost:
 					consume_fresh_food(eat_cost)
+					total_food_consumed += eat_cost
+					_add_day_stat("food_consumed", eat_cost)
 					hunger = minf(100.0, hunger + raw_hunger)
 					warmth = minf(100.0, warmth + raw_warmth)
 					morale = minf(100.0, morale + raw_morale)
@@ -2700,12 +2995,12 @@ func _step_crew(dt: float) -> void:
 				if grid.in_bounds(desired_cell.x, desired_cell.y):
 					var ri := grid.idx(desired_cell.x, desired_cell.y)
 					if not grid.module_ids[ri].is_empty() and grid.module_faulted[ri] == 1:
-						work_prog += (dt / 3.2) * spec_mult * morale_mult
+						work_prog += (dt / 3.2) * spec_mult * morale_mult * get_tech_mult("crew_rate_mult")
 						if work_prog >= 1.0:
 							try_repair_module(desired_cell.x, desired_cell.y, true)
 							work_prog = 0.0
 					elif not grid.module_ids[ri].is_empty() and grid.fixed_flags[ri] == 0 and grid.module_durability[ri] < 99.0:
-						var add_dur := mod_repair_rate * spec_mult * morale_mult * get_modifier_mult("repair_rate_mult") * dt
+						var add_dur := mod_repair_rate * spec_mult * morale_mult * get_modifier_mult("repair_rate_mult") * get_tech_mult("crew_rate_mult") * dt
 						grid.module_durability[ri] = minf(100.0, grid.module_durability[ri] + add_dur)
 						work_prog = clampf(grid.module_durability[ri] / 100.0, 0.0, 1.0)
 						if grid.module_durability[ri] >= 99.5:
@@ -2714,6 +3009,7 @@ func _step_crew(dt: float) -> void:
 								materials -= 1
 								maintenance_materials_spent += 1
 							total_repairs += 1
+							_add_day_stat("repairs", 1)
 							work_prog = 0.0
 					else:
 						work_prog = 0.0

@@ -476,6 +476,59 @@ def main() -> int:
                     results,
                 )
 
+                # 5E. M2-5 4-branch tech tree panel (Y) & live unlock via branch hotkeys
+                st_tk_init = get_state(page)
+                assert_check(
+                    int(st_tk_init.get("tech_count", 0)) == 12 and int(st_tk_init.get("tech_branch_count", 0)) == 4 and int(st_tk_init.get("tech_unlocked_count", -1)) == 0,
+                    f"M2-5 tech tree exposes 12 techs across 4 branches (techs={st_tk_init.get('tech_count')}, branches={st_tk_init.get('tech_branch_count')})",
+                    results,
+                )
+                cap_pre_tech = float(st_tk_init.get("battery_capacity", 0.0))
+                page.keyboard.press("KeyY")
+                page.wait_for_timeout(300)
+                st_tk_open = get_state(page)
+                assert_check(st_tk_open.get("tech_panel_open") is True, "KeyY opens tech tree panel", results)
+                page.keyboard.press("Digit1")
+                page.wait_for_timeout(300)
+                st_tk_e = get_state(page)
+                assert_check(
+                    int(st_tk_e.get("tech_unlocked_count", 0)) == 1 and "energy_cells" in (st_tk_e.get("tech_unlocked_ids") or []) and float(st_tk_e.get("battery_capacity", 0.0)) > cap_pre_tech * 1.2,
+                    f"Digit1 unlocks energy tier-1 高密储能 and boosts battery capacity live ({cap_pre_tech:.0f} -> {st_tk_e.get('battery_capacity'):.0f}, unlocked={st_tk_e.get('tech_unlocked_ids')})",
+                    results,
+                )
+                page.keyboard.press("Digit2")
+                page.wait_for_timeout(300)
+                st_tk_a = get_state(page)
+                assert_check(
+                    int(st_tk_a.get("tech_unlocked_count", 0)) == 2 and "seedling_substrate" in (st_tk_a.get("tech_unlocked_ids") or []) and float(st_tk_a.get("tech_growth_mult", 1.0)) > 1.1,
+                    f"Digit2 unlocks agronomy tier-1 育苗基质 and raises growth multiplier live (growth={st_tk_a.get('tech_growth_mult')})",
+                    results,
+                )
+                assert_check(
+                    float(st_tk_a.get("research_points", 99.0)) < 12.0 and float(st_tk_a.get("work_hours", 99.0)) < 20.0,
+                    f"Tech unlocks deduct research & work-hours (research={st_tk_a.get('research_points')}, work={st_tk_a.get('work_hours')})",
+                    results,
+                )
+                page.keyboard.press("KeyY")
+                page.wait_for_timeout(250)
+                assert_check(get_state(page).get("tech_panel_open") is False, "KeyY closes tech tree panel", results)
+
+                # 5F. M2-6 operations statistics & trend panel (P) with live sampling
+                page.keyboard.press("KeyP")
+                page.wait_for_timeout(300)
+                st_p_open = get_state(page)
+                assert_check(st_p_open.get("stats_panel_open") is True, "KeyP opens operations stats & trend panel", results)
+                page.wait_for_timeout(1400)
+                st_p_live = get_state(page)
+                assert_check(
+                    float(st_p_live.get("total_power_generated", 0.0)) > 0.0 and float(st_p_live.get("total_power_used", 0.0)) > 0.0 and int(st_p_live.get("stat_samples_count", 0)) >= 2 and int(st_p_live.get("stat_history_days", 0)) >= 1,
+                    f"M2-6 live stats record power gen/use, trend samples and daily history (gen={st_p_live.get('total_power_generated')}, use={st_p_live.get('total_power_used')}, samples={st_p_live.get('stat_samples_count')}, days={st_p_live.get('stat_history_days')})",
+                    results,
+                )
+                page.keyboard.press("KeyP")
+                page.wait_for_timeout(250)
+                assert_check(get_state(page).get("stats_panel_open") is False, "KeyP closes stats & trend panel", results)
+
                 # 6. Continuous soak stability test (default 60s) + M1-5 live periodic event forecast & emergency response
                 if args.soak_sec > 0:
                     st_soak_start = get_state(page)
