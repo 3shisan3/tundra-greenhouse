@@ -32,12 +32,43 @@ var _snow_positions: PackedVector2Array = PackedVector2Array()
 var _snow_vels: PackedVector2Array = PackedVector2Array()
 var _snow_scales: PackedFloat32Array = PackedFloat32Array()
 const SNOW_COUNT := 140
+const SNOW_COUNT_STRESS := 640
+var stress_mode: bool = false
+var _snow_count: int = SNOW_COUNT
+
+# M4-3: static base-map cache + MultiMesh entity batch layers
+var _base_layer: StaticBaseLayer
+var _entity_layer: EntityBatchLayer
+var _backdrop_layer: BackdropLayer
+var _frame_draw_usec: int = 0
 
 
-func setup(simulation: GreenhouseSimulation) -> void:
+class BackdropLayer extends Node2D:
+	var view: GreenhouseView
+
+	func _draw() -> void:
+		if view != null:
+			view._draw_backdrop(self)
+
+
+func setup(simulation: GreenhouseSimulation, stress: bool = false) -> void:
 	sim = simulation
+	stress_mode = stress
+	_snow_count = SNOW_COUNT_STRESS if stress_mode else SNOW_COUNT
 	_load_textures()
 	_setup_snow_multimesh()
+	_base_layer = StaticBaseLayer.new()
+	_base_layer.z_index = -10
+	add_child(_base_layer)
+	_base_layer.setup(sim, _textures, _rock_textures)
+	_backdrop_layer = BackdropLayer.new()
+	_backdrop_layer.view = self
+	_backdrop_layer.z_index = -8
+	add_child(_backdrop_layer)
+	_entity_layer = EntityBatchLayer.new()
+	_entity_layer.z_index = -5
+	add_child(_entity_layer)
+	_entity_layer.setup(sim, _textures)
 	if sim:
 		sim.harvest_happened.connect(_on_harvest_happened)
 		sim.module_faulted.connect(_on_module_faulted)
@@ -128,7 +159,7 @@ func _setup_snow_multimesh() -> void:
 	var mm := MultiMesh.new()
 	mm.transform_format = MultiMesh.TRANSFORM_2D
 	mm.use_colors = true
-	mm.instance_count = SNOW_COUNT
+	mm.instance_count = _snow_count
 	var qm := QuadMesh.new()
 	qm.size = Vector2(5.0, 5.0)
 	mm.mesh = qm
@@ -137,10 +168,10 @@ func _setup_snow_multimesh() -> void:
 
 	var map_w := float(sim.grid.width * sim.grid.tile_size) if sim else 1408.0
 	var map_h := float(sim.grid.height * sim.grid.tile_size) if sim else 896.0
-	_snow_positions.resize(SNOW_COUNT)
-	_snow_vels.resize(SNOW_COUNT)
-	_snow_scales.resize(SNOW_COUNT)
-	for i in range(SNOW_COUNT):
+	_snow_positions.resize(_snow_count)
+	_snow_vels.resize(_snow_count)
+	_snow_scales.resize(_snow_count)
+	for i in range(_snow_count):
 		var sx := fmod(float(i * 197 + 43) * 1.37, map_w)
 		var sy := fmod(float(i * 131 + 29) * 1.61, map_h)
 		_snow_positions[i] = Vector2(sx, sy)
@@ -225,6 +256,12 @@ func _process(delta: float) -> void:
 	_anim_time += delta
 	if sim != null:
 		_update_snow(delta)
+		if _base_layer != null:
+			_base_layer.sync_if_needed()
+		if _entity_layer != null:
+			_entity_layer.refresh()
+		if _backdrop_layer != null:
+			_backdrop_layer.queue_redraw()
 	var alive: Array[Dictionary] = []
 	for ft in _floating_texts:
 		var life := float(ft["life"]) - delta
@@ -252,7 +289,7 @@ func _update_snow(delta: float) -> void:
 	var is_storm := (sim.event_state == "active" and sim.current_event_id == "polar_storm")
 	var storm_mult := (1.65 if sim.event_mitigated else 2.85) if is_storm else (1.0 + 0.35 * sim.night_cold_severity)
 	var step_dt := delta * (0.2 if sim.speed_scale <= 0.01 else storm_mult)
-	for i in range(SNOW_COUNT):
+	for i in range(_snow_count):
 		var vel := _snow_vels[i]
 		if is_storm:
 			vel = Vector2(vel.x * 1.35, vel.y * 0.85)
@@ -269,71 +306,37 @@ func _update_snow(delta: float) -> void:
 		mm.set_instance_color(i, snow_col)
 
 
-func _draw() -> void:
+func _draw_backdrop(canvas: CanvasItem) -> void:
 	if sim == null:
 		return
 	var g := sim.grid
 	var ts := float(g.tile_size)
-	var slot_dict := sim.get_current_slot()
-	var tint_arr: Array = slot_dict.get("tint", [0.88, 0.94, 1.0])
-	var sky_tint := Color(float(tint_arr[0]), float(tint_arr[1]), float(tint_arr[2]), 1.0)
-	var snow_tint := sky_tint.lerp(Color(0.82, 0.92, 1.0, 1.0), 0.35)
-	var floor_tint_a := Color(0.54, 0.62, 0.70, 1.0)
-	var floor_tint_b := Color(0.49, 0.57, 0.65, 1.0)
-
-	# 1. Terrain & outer ice rocks
+	var is_storm_active := (sim.event_state == "active" and sim.current_event_id == "polar_storm")
+	var frost_mix := clampf(sim.night_cold_severity * 0.55 + (0.35 if is_storm_active else 0.0), 0.0, 0.85)
+	# Dynamic floor overlays (thermal/light/humidity/CO2 or cold tint) + window frost
 	for y in range(g.height):
 		for x in range(g.width):
 			var i := g.idx(x, y)
 			var rect := Rect2(float(x) * ts, float(y) * ts, ts, ts)
 			var t := g.terrain[i]
-			if t == GreenhouseGrid.TERRAIN_SNOW:
-				var tex: Texture2D = _textures["snow_a"] if ((x + y) % 2 == 0) else _textures["snow_b"]
-				draw_texture_rect(tex, rect, false, snow_tint)
-				var rv := g.decor_rocks[i]
-				if rv >= 0 and rv < _rock_textures.size():
-					var rrect := Rect2(rect.position + Vector2(8, 8), Vector2(ts - 16, ts - 16))
-					draw_texture_rect(_rock_textures[rv], rrect, false, snow_tint)
-			elif t == GreenhouseGrid.TERRAIN_WALL:
-				var wtex: Texture2D = _textures["wall_a"] if (y == g.indoor_rect.position.y - 1 or y == g.indoor_rect.end.y) else _textures["wall_b"]
-				var wk := g.wall_kind[i]
-				if wk == GreenhouseGrid.WALL_WINDOW:
-					draw_texture_rect(wtex, rect, false, Color(0.56, 0.78, 0.96, 1.0))
-					var glass_r := rect.grow(-8.0)
-					var frost_mix := clampf(sim.night_cold_severity * 0.55 + (0.35 if sim.event_state == "active" and sim.current_event_id == "polar_storm" else 0.0), 0.0, 0.85)
-					draw_rect(glass_r, Color(0.42, 0.80, 0.98, 0.45 + frost_mix * 0.28), true)
-					draw_rect(glass_r, Color(0.76, 0.94, 1.0, 0.86), false, 2.0)
-					draw_line(glass_r.position + Vector2(4, glass_r.size.y * 0.5), glass_r.position + Vector2(glass_r.size.x - 4, glass_r.size.y * 0.5), Color(0.82, 0.96, 1.0, 0.55), 1.5)
-				elif wk == GreenhouseGrid.WALL_AIRLOCK:
-					draw_texture_rect(wtex, rect, false, Color(0.62, 0.70, 0.82, 1.0))
-					draw_rect(rect.grow(-5.0), Color(0.18, 0.30, 0.44, 0.72), true)
-					draw_rect(rect.grow(-5.0), Color(0.95, 0.76, 0.34, 0.88), false, 2.0)
-					var dtex: Texture2D = _textures.get("ico_door", null)
-					if dtex != null:
-						draw_texture_rect(dtex, rect.grow(-14.0), false, Color(0.86, 0.96, 1.0, 0.95))
-				else:
-					draw_texture_rect(wtex, rect, false, Color(0.68, 0.78, 0.88, 1.0))
-			else:
-				var ftex: Texture2D = _textures["floor_a"] if ((x + y) % 2 == 0) else _textures["floor_b"]
-				var ftint: Color = floor_tint_a if ((x + y) % 2 == 0) else floor_tint_b
-				draw_texture_rect(ftex, rect, false, ftint)
-				draw_rect(rect, Color(0.16, 0.28, 0.40, 0.38), false, 1.0)
-
+			if t == GreenhouseGrid.TERRAIN_FLOOR:
 				if overlay_mode == OVERLAY_THERMAL:
-					draw_rect(rect.grow(-1.0), _temp_to_color(g.temperature[i], 0.46), true)
+					canvas.draw_rect(rect.grow(-1.0), _temp_to_color(g.temperature[i], 0.46), true)
 				elif overlay_mode == OVERLAY_LIGHT:
-					draw_rect(rect.grow(-1.0), _light_to_color(g.light_level[i], 0.46), true)
+					canvas.draw_rect(rect.grow(-1.0), _light_to_color(g.light_level[i], 0.46), true)
 				elif overlay_mode == OVERLAY_HUMIDITY:
-					draw_rect(rect.grow(-1.0), _humidity_to_color(g.humidity[i], 0.46), true)
+					canvas.draw_rect(rect.grow(-1.0), _humidity_to_color(g.humidity[i], 0.46), true)
 				elif overlay_mode == OVERLAY_CO2:
-					draw_rect(rect.grow(-1.0), _co2_to_color(g.co2_level[i], 0.46), true)
+					canvas.draw_rect(rect.grow(-1.0), _co2_to_color(g.co2_level[i], 0.46), true)
 				else:
 					var tv := g.temperature[i]
 					if tv < 4.0:
 						var cold_a := clampf((4.0 - tv) / 22.0, 0.05, 0.34)
-						draw_rect(rect.grow(-1.0), Color(0.45, 0.78, 1.0, cold_a), true)
+						canvas.draw_rect(rect.grow(-1.0), Color(0.45, 0.78, 1.0, cold_a), true)
+			elif t == GreenhouseGrid.TERRAIN_WALL and g.wall_kind[i] == GreenhouseGrid.WALL_WINDOW and frost_mix > 0.01:
+				canvas.draw_rect(rect.grow(-8.0), Color(0.42, 0.80, 0.98, frost_mix * 0.28), true)
 
-	# 2. Greenhouse glass-roof perimeter highlight
+	# Greenhouse glass-roof perimeter highlight
 	var dome_rect := Rect2(
 		float(g.indoor_rect.position.x) * ts,
 		float(g.indoor_rect.position.y) * ts,
@@ -349,9 +352,9 @@ func _draw() -> void:
 		dome_col = Color(0.32, 0.84, 0.98, 0.76)
 	elif overlay_mode == OVERLAY_CO2:
 		dome_col = Color(0.54, 0.94, 0.48, 0.76)
-	draw_rect(dome_rect, dome_col, false, 3.0)
+	canvas.draw_rect(dome_rect, dome_col, false, 3.0)
 
-	# 3. Soft warm light/heat/climate auras beneath operational modules only
+	# Soft warm light/heat/climate auras beneath operational modules only
 	for y in range(g.height):
 		for x in range(g.width):
 			var i := g.idx(x, y)
@@ -364,25 +367,32 @@ func _draw() -> void:
 				var rad := ts * (2.15 if (mid == "heater" and sim.is_peak_heating_active) else (1.8 if mid == "heater" else 1.55))
 				var alpha := 0.24 if (mid == "heater" and sim.is_peak_heating_active) else (0.18 if overlay_mode == OVERLAY_THERMAL else 0.13)
 				var hcol := Color(1.0, 0.68, 0.22, alpha * sim.power_efficiency * pulse) if (mid == "heater" and sim.is_peak_heating_active) else Color(1.0, 0.55, 0.18, alpha * sim.power_efficiency * pulse)
-				draw_circle(center, rad, hcol)
+				canvas.draw_circle(center, rad, hcol)
 				if mid == "heater" and sim.is_peak_heating_active:
-					draw_arc(center, ts * 0.56, 0.0, TAU, 28, Color(1.0, 0.82, 0.30, 0.75 * pulse), 2.0)
+					canvas.draw_arc(center, ts * 0.56, 0.0, TAU, 28, Color(1.0, 0.82, 0.30, 0.75 * pulse), 2.0)
 				if mid == "reactor" and sim.event_state == "active" and sim.current_event_id == "power_overload":
 					var epulse := 0.55 + 0.45 * sin(_anim_time * 9.0)
-					draw_arc(center, ts * 0.72, 0.0, TAU, 32, Color(1.0, 0.36, 0.26, epulse), 2.6)
+					canvas.draw_arc(center, ts * 0.72, 0.0, TAU, 32, Color(1.0, 0.36, 0.26, epulse), 2.6)
 			elif mid == "kitchen_hub" and sim.cold_storage_enabled:
-				draw_circle(center, ts * 0.62, Color(0.32, 0.84, 1.0, 0.18))
-				draw_arc(center, ts * 0.52, 0.0, TAU, 28, Color(0.42, 0.90, 1.0, 0.65), 1.8)
+				canvas.draw_circle(center, ts * 0.62, Color(0.32, 0.84, 1.0, 0.18))
+				canvas.draw_arc(center, ts * 0.52, 0.0, TAU, 28, Color(0.42, 0.90, 1.0, 0.65), 1.8)
 			elif mid == "grow_lamp":
 				var rad := ts * 1.45
 				var alpha := 0.24 if overlay_mode == OVERLAY_LIGHT else 0.14
-				draw_circle(center, rad, Color(1.0, 0.90, 0.42, alpha * sim.power_efficiency))
+				canvas.draw_circle(center, rad, Color(1.0, 0.90, 0.42, alpha * sim.power_efficiency))
 				if overlay_mode == OVERLAY_LIGHT:
-					draw_arc(center, ts * 2.35, 0.0, TAU, 36, Color(1.0, 0.92, 0.44, 0.45), 1.5)
+					canvas.draw_arc(center, ts * 2.35, 0.0, TAU, 36, Color(1.0, 0.92, 0.44, 0.45), 1.5)
 			elif mid == "dehumidifier" and overlay_mode == OVERLAY_HUMIDITY:
-				draw_arc(center, ts * 3.1, 0.0, TAU, 40, Color(0.34, 0.88, 1.0, 0.45), 1.5)
+				canvas.draw_arc(center, ts * 3.1, 0.0, TAU, 40, Color(0.34, 0.88, 1.0, 0.45), 1.5)
 			elif mid == "rest_pod":
-				draw_circle(center, ts * 0.95, Color(0.62, 0.78, 1.0, 0.11 * sim.power_efficiency))
+				canvas.draw_circle(center, ts * 0.95, Color(0.62, 0.78, 1.0, 0.11 * sim.power_efficiency))
+
+
+func _draw() -> void:
+	if sim == null:
+		return
+	var g := sim.grid
+	var ts := float(g.tile_size)
 
 	# 4. Modules, Durability Bars, Fault States & Crops
 	var warn_tex: Texture2D = _textures.get("ico_warning", null)
@@ -397,17 +407,7 @@ func _draw() -> void:
 			var rect := Rect2(float(x) * ts + 3.0, float(y) * ts + 3.0, ts - 6.0, ts - 6.0)
 			var is_faulted := (g.module_faulted[i] == 1)
 			var is_disabled := (g.module_enabled[i] == 0)
-			var sp := String(mod.get("sprite", ""))
-			if mid == "planter" and not g.crop_ids[i].is_empty() and g.crop_progress[i] >= 0.35:
-				sp = String(mod.get("sprite_active", sp))
-			var tex: Texture2D = _textures.get(sp, null)
-			if tex != null:
-				var mtint := Color.WHITE
-				if is_faulted:
-					mtint = Color(0.92, 0.42, 0.38, 0.92)
-				elif is_disabled:
-					mtint = Color(0.55, 0.62, 0.72, 0.78)
-				draw_texture_rect(tex, rect, false, mtint)
+			# Module sprite itself is drawn by EntityBatchLayer (MultiMesh batches, M4-3).
 
 			# Comm tower repair progress bar
 			if mid == "comm_tower":
@@ -419,23 +419,7 @@ func _draw() -> void:
 			if mid == "planter" and not g.crop_ids[i].is_empty():
 				var prog := g.crop_progress[i]
 				var crop := sim.config_loader.get_crop(g.crop_ids[i])
-				var sprs: Array = crop.get("sprites", [])
-				var stage := 0
-				if prog >= 0.85:
-					stage = 2
-				elif prog >= 0.35:
-					stage = 1
-				if stage < sprs.size():
-					var ctex: Texture2D = _textures.get(String(sprs[stage]), null)
-					if ctex != null:
-						var crect := Rect2(float(x) * ts + 14.0, float(y) * ts + 10.0, ts - 28.0, ts - 28.0)
-						var ctint := Color.WHITE
-						var t_arr: Array = crop.get("tint", [])
-						if t_arr.size() >= 3:
-							ctint = Color(float(t_arr[0]), float(t_arr[1]), float(t_arr[2]), 1.0)
-						if is_faulted or is_disabled:
-							ctint = ctint.lerp(Color(0.5, 0.5, 0.55, 0.85), 0.5)
-						draw_texture_rect(ctex, crect, false, ctint)
+				# Crop stage sprite is drawn by EntityBatchLayer (MultiMesh batches, M4-3).
 
 				var bar_bg := Rect2(float(x) * ts + 8.0, float(y) * ts + ts - 10.0, ts - 16.0, 5.0)
 				draw_rect(bar_bg, Color(0.06, 0.09, 0.14, 0.85), true)
@@ -606,6 +590,23 @@ func _draw() -> void:
 			var fcol: Color = ft.get("color", Color(0.55, 1.0, 0.65))
 			draw_string(pfont, p + Vector2(1, 1), String(ft["text"]), HORIZONTAL_ALIGNMENT_CENTER, 200, 14, Color(0, 0, 0, alpha * 0.85))
 			draw_string(pfont, p, String(ft["text"]), HORIZONTAL_ALIGNMENT_CENTER, 200, 14, Color(fcol.r, fcol.g, fcol.b, alpha))
+
+
+func get_render_stats() -> Dictionary:
+	var base_builds := _base_layer.build_count if _base_layer != null else 0
+	var base_tiles := _base_layer.drawn_tiles if _base_layer != null else 0
+	var ent: Dictionary = _entity_layer.get_stats() if _entity_layer != null else {"batch_layers": 0, "batch_instances": 0, "rebuild_count": 0}
+	var particles := _snow_count
+	return {
+		"static_base_builds": base_builds,
+		"static_base_tiles": base_tiles,
+		"entity_batch_layers": int(ent.get("batch_layers", 0)),
+		"entity_batch_instances": int(ent.get("batch_instances", 0)),
+		"entity_batch_rebuilds": int(ent.get("rebuild_count", 0)),
+		"particle_instances": particles,
+		"rendered_entities_total": int(ent.get("batch_instances", 0)) + particles,
+		"stress_mode": stress_mode,
+	}
 
 
 func _temp_to_color(t: float, alpha: float) -> Color:

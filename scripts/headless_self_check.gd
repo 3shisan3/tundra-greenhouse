@@ -1575,6 +1575,50 @@ func _process(_delta: float) -> bool:
 		if FileAccess.file_exists(SfxPlayer.SETTINGS_PATH):
 			DirAccess.remove_absolute(SfxPlayer.SETTINGS_PATH)
 
+		# --- M4-3: static base-map cache + MultiMesh entity batches + stress mode ---
+		print("Running M4-3 rendering performance checks...")
+		_main_node.call("select_scenario", "standard_station")
+		var rstats0: Dictionary = _main_node.view.get_render_stats()
+		_assert(int(rstats0.get("static_base_tiles", 0)) == 308, "M4-3 static base cache covers all 22x14=308 tiles (got %d)" % int(rstats0.get("static_base_tiles", 0)))
+		_assert(int(rstats0.get("entity_batch_layers", 0)) >= 2, "M4-3 module/crop sprites batched into >=2 MultiMesh layers (got %d)" % int(rstats0.get("entity_batch_layers", 0)))
+		var g43: GreenhouseGrid = _main_node.sim.grid
+		var expected_inst := 0
+		for i43 in range(g43.terrain.size()):
+			if not g43.module_ids[i43].is_empty():
+				expected_inst += 1
+				if g43.module_ids[i43] == "planter" and not g43.crop_ids[i43].is_empty():
+					expected_inst += 1
+		_assert(int(rstats0.get("entity_batch_instances", 0)) == expected_inst, "M4-3 MultiMesh batch instances match all module+crop entities (%d)" % expected_inst)
+		_assert(int(rstats0.get("particle_instances", 0)) == 140 and int(rstats0.get("rendered_entities_total", 0)) == 140 + expected_inst, "M4-3 default scene renders 140 snow particles + %d batched entities" % expected_inst)
+		var base_layer43: StaticBaseLayer = _main_node.view._base_layer
+		var builds_before: int = base_layer43.build_count
+		var changed_43: bool = base_layer43.sync_if_needed()
+		_assert(not changed_43 and base_layer43.build_count == builds_before, "M4-3 static base map stays cached across frames (no per-frame rebuild, builds=%d)" % base_layer43.build_count)
+		_assert(not base_layer43._dirty, "M4-3 static base cache clean flag remains false after sync")
+		var ent_layer43: EntityBatchLayer = _main_node.view._entity_layer
+		var ent_rebuilds_before: int = ent_layer43.rebuild_count
+		ent_layer43.refresh()
+		_assert(ent_layer43.rebuild_count == ent_rebuilds_before, "M4-3 MultiMesh entity batches skip rebuild when state unchanged")
+		_main_node.call("_select_tool", "heater")
+		_main_node.call("_on_grid_left_click", Vector2i(12, 8))
+		ent_layer43.refresh()
+		_assert(ent_layer43.rebuild_count == ent_rebuilds_before + 1 and ent_layer43.last_instance_total == expected_inst + 1, "M4-3 building a module refreshes MultiMesh batches once (+1 instance)")
+		_main_node.call("_select_tool", "inspect")
+		var perf_toggled_on: bool = _main_node.call("toggle_perf_overlay")
+		var st_perf_on: Dictionary = _main_node.call("get_hud_state")
+		_assert(perf_toggled_on and bool(st_perf_on.get("perf_overlay_visible", false)), "M4-3 F3/perf overlay toggles on")
+		var perf_toggled_off: bool = _main_node.call("toggle_perf_overlay")
+		_assert(not perf_toggled_off and not bool((_main_node.call("get_hud_state") as Dictionary).get("perf_overlay_visible", true)), "M4-3 perf overlay toggles off")
+		var stress_view := GreenhouseView.new()
+		root.add_child(stress_view)
+		stress_view.setup(_main_node.sim, true)
+		var sstats43: Dictionary = stress_view.get_render_stats()
+		_assert(bool(sstats43.get("stress_mode", false)) and int(sstats43.get("particle_instances", 0)) == 640, "M4-3 stress mode configures 640 real snow particles")
+		_assert(int(sstats43.get("rendered_entities_total", 0)) >= 500, "M4-3 stress scene renders >=500 entities/particles (%d)" % int(sstats43.get("rendered_entities_total", 0)))
+		_assert(stress_view._snow_mm != null and stress_view._snow_mm.multimesh != null and stress_view._snow_mm.multimesh.instance_count == 640, "M4-3 stress MultiMesh really holds 640 instances")
+		root.remove_child(stress_view)
+		stress_view.free()
+
 		root.remove_child(_main_node)
 		_main_node.free()
 		_main_node = null

@@ -953,6 +953,33 @@ def main() -> int:
                     results,
                 )
 
+                # M4-3 static base-map cache + MultiMesh entity batching + F3 perf overlay
+                page.wait_for_timeout(1300)
+                st_perf = get_state(page)
+                assert_check(
+                    int(st_perf.get("render_batch_layers", 0)) >= 2 and int(st_perf.get("render_batch_instances", 0)) > 0,
+                    f"M4-3 module/crop sprites batched into MultiMesh layers (layers={st_perf.get('render_batch_layers')}, instances={st_perf.get('render_batch_instances')})",
+                    results,
+                )
+                assert_check(
+                    int(st_perf.get("render_particles", 0)) == 140 and int(st_perf.get("render_entities", 0)) == 140 + int(st_perf.get("render_batch_instances", 0)),
+                    f"M4-3 default scene renders 140 snow particles + batched entities (entities={st_perf.get('render_entities')})",
+                    results,
+                )
+                assert_check(
+                    int(st_perf.get("static_base_builds", 99)) <= 3,
+                    f"M4-3 static base map cached across frames (builds={st_perf.get('static_base_builds')})",
+                    results,
+                )
+                page.keyboard.press("F3")
+                page.wait_for_timeout(300)
+                st_perf_on = get_state(page)
+                assert_check(st_perf_on.get("perf_overlay_visible") is True, "M4-3 F3 toggles perf overlay on", results)
+                page.keyboard.press("F3")
+                page.wait_for_timeout(300)
+                st_perf_off = get_state(page)
+                assert_check(st_perf_off.get("perf_overlay_visible") is False, "M4-3 F3 toggles perf overlay off", results)
+
             finally:
                 browser.close()
 

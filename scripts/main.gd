@@ -233,6 +233,22 @@ var _tutorial_step: int = 0
 var _tutorial_status: String = "pending"
 var _tutorial_comm_baseline: float = 0.0
 
+# M4-3: stress / performance telemetry (real rendering FPS + memory)
+var _stress_mode: bool = false
+var _perf_overlay_visible: bool = false
+var _perf_panel: PanelContainer
+var _perf_label: Label
+var _perf_elapsed: float = 0.0
+var _perf_frames: int = 0
+var _perf_sec_frames: int = 0
+var _perf_sec_timer: float = 0.0
+var _perf_min_fps_1s: float = 0.0
+var _perf_max_fps_1s: float = 0.0
+var _perf_avg_fps: float = 0.0
+var _perf_last_fps: float = 0.0
+var _perf_samples: Array = []
+var _perf_last_sample: Dictionary = {}
+
 
 func _ready() -> void:
 	config_loader = ConfigLoader.new()
@@ -256,6 +272,13 @@ func _ready() -> void:
 		if typeof(qm) == TYPE_STRING and not String(qm).is_empty() and config_loader.difficulty_modes.has(String(qm)):
 			query_has_scenario = true
 			sim.set_difficulty_mode(String(qm))
+		var qst: Variant = JavaScriptBridge.eval("(new URLSearchParams(window.location.search)).get('stress') || ''", true)
+		if typeof(qst) == TYPE_STRING and (String(qst) == "1" or String(qst) == "true"):
+			_stress_mode = true
+	else:
+		for arg in OS.get_cmdline_args():
+			if arg == "--stress":
+				_stress_mode = true
 	if not query_has_scenario:
 		var startup_load := _save_manager.load_game(sim)
 		_save_loaded_on_start = bool(startup_load.get("ok", false))
@@ -289,9 +312,11 @@ func _ready() -> void:
 	add_child(sfx)
 	_load_tutorial_state()
 
-	view.setup(sim)
+	view.setup(sim, _stress_mode)
 	_center_camera()
 	_build_hud()
+	_perf_overlay_visible = _stress_mode
+	_build_perf_overlay()
 	_refresh_tutorial_ui()
 	_select_tool("inspect")
 	_refresh_hud()
@@ -309,6 +334,7 @@ func _center_camera() -> void:
 
 func _process(delta: float) -> void:
 	_frame_count += 1
+	_tick_perf(delta)
 	_handle_camera_keys(delta)
 	sim.step(delta)
 	_hud_refresh_timer += delta
@@ -640,6 +666,9 @@ func _unhandled_input(event: InputEvent) -> void:
 				get_viewport().set_input_as_handled()
 			KEY_I:
 				_tutorial_toggle_key()
+				get_viewport().set_input_as_handled()
+			KEY_F3:
+				toggle_perf_overlay()
 				get_viewport().set_input_as_handled()
 			KEY_R:
 				_reset_run()
@@ -3596,6 +3625,19 @@ func get_hud_state() -> Dictionary:
 	return {
 		"ready": sim != null and _ui_root != null,
 		"frame": _frame_count,
+		"stress_mode": _stress_mode,
+		"perf_overlay_visible": _perf_overlay_visible,
+		"render_particles": int((view.get_render_stats() as Dictionary).get("particle_instances", 0)) if view != null else 0,
+		"render_entities": int((view.get_render_stats() as Dictionary).get("rendered_entities_total", 0)) if view != null else 0,
+		"render_batch_layers": int((view.get_render_stats() as Dictionary).get("entity_batch_layers", 0)) if view != null else 0,
+		"render_batch_instances": int((view.get_render_stats() as Dictionary).get("entity_batch_instances", 0)) if view != null else 0,
+		"static_base_builds": int((view.get_render_stats() as Dictionary).get("static_base_builds", 0)) if view != null else 0,
+		"perf_avg_fps": snappedf(_perf_avg_fps, 0.01),
+		"perf_min_fps_1s": snappedf(_perf_min_fps_1s, 0.01),
+		"perf_samples_count": _perf_samples.size(),
+		"perf_mem_mb": snappedf(float(_perf_last_sample.get("mem_mb", 0.0)), 0.01),
+		"perf_js_heap_mb": snappedf(float(_perf_last_sample.get("js_heap_mb", -1.0)), 0.01),
+		"perf_orphans": int(_perf_last_sample.get("orphans", 0)),
 		"day": sim.day if sim else 0,
 		"slot": String(sim.get_current_slot().get("name", "")) if sim else "",
 		"slot_index": sim.slot_index if sim else 0,
@@ -3764,6 +3806,138 @@ func _recent_sfx_log() -> Array:
 	if log_arr.size() > 16:
 		log_arr = log_arr.slice(log_arr.size() - 16)
 	return log_arr
+
+
+func _build_perf_overlay() -> void:
+	_perf_panel = PanelContainer.new()
+	_perf_panel.anchor_left = 1.0
+	_perf_panel.anchor_right = 1.0
+	_perf_panel.anchor_top = 1.0
+	_perf_panel.anchor_bottom = 1.0
+	_perf_panel.offset_left = -318
+	_perf_panel.offset_right = -12
+	_perf_panel.offset_top = -200
+	_perf_panel.offset_bottom = -78
+	_perf_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_perf_panel.add_theme_stylebox_override("panel", _make_panel_style(Color(0.04, 0.08, 0.13, 0.90), Color(0.32, 0.72, 0.86, 0.75), 6, 6, 4))
+	_perf_panel.visible = _perf_overlay_visible
+	hud_layer.add_child(_perf_panel)
+	_perf_label = Label.new()
+	_perf_label.add_theme_font_size_override("font_size", 11)
+	_perf_label.add_theme_color_override("font_color", Color(0.72, 0.94, 1.0, 0.96))
+	_perf_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_perf_panel.add_child(_perf_label)
+	_refresh_perf_overlay()
+
+
+func toggle_perf_overlay() -> bool:
+	_perf_overlay_visible = not _perf_overlay_visible
+	if _perf_panel != null:
+		_perf_panel.visible = _perf_overlay_visible
+	_refresh_perf_overlay()
+	_publish_web_state()
+	return _perf_overlay_visible
+
+
+func _tick_perf(delta: float) -> void:
+	_perf_elapsed += delta
+	_perf_frames += 1
+	_perf_sec_frames += 1
+	_perf_sec_timer += delta
+	if _perf_sec_timer >= 1.0:
+		var fps_1s := float(_perf_sec_frames) / _perf_sec_timer
+		_perf_last_fps = fps_1s
+		if _perf_min_fps_1s <= 0.0:
+			_perf_min_fps_1s = fps_1s
+			_perf_max_fps_1s = fps_1s
+		else:
+			_perf_min_fps_1s = minf(_perf_min_fps_1s, fps_1s)
+			_perf_max_fps_1s = maxf(_perf_max_fps_1s, fps_1s)
+		_perf_avg_fps = float(_perf_frames) / maxf(_perf_elapsed, 0.001)
+		_record_perf_sample(fps_1s)
+		_perf_sec_frames = 0
+		_perf_sec_timer = 0.0
+
+
+func _record_perf_sample(fps_1s: float) -> void:
+	var stats: Dictionary = view.get_render_stats() if view != null else {}
+	var mem_static_mb := Performance.get_monitor(Performance.MEMORY_STATIC) / 1048576.0
+	if mem_static_mb <= 0.0:
+		mem_static_mb = OS.get_static_memory_usage() / 1048576.0
+	var objects := int(Performance.get_monitor(Performance.OBJECT_COUNT))
+	var orphans := int(Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT))
+	var draw_calls := int(Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME))
+	var primitives := int(Performance.get_monitor(Performance.RENDER_TOTAL_PRIMITIVES_IN_FRAME))
+	var js_heap_mb := -1.0
+	if OS.has_feature("web"):
+		var hv: Variant = JavaScriptBridge.eval("(typeof performance !== 'undefined' && performance.memory) ? performance.memory.usedJSHeapSize : -1", true)
+		if typeof(hv) == TYPE_FLOAT or typeof(hv) == TYPE_INT:
+			js_heap_mb = float(hv) / 1048576.0
+	var sample := {
+		"t": snappedf(_perf_elapsed, 0.01),
+		"fps": snappedf(fps_1s, 0.01),
+		"mem_mb": snappedf(mem_static_mb, 0.01),
+		"js_heap_mb": snappedf(js_heap_mb, 0.01),
+		"objects": objects,
+		"orphans": orphans,
+		"draw_calls": draw_calls,
+		"primitives": primitives,
+		"entities": int(stats.get("rendered_entities_total", 0)),
+		"particles": int(stats.get("particle_instances", 0)),
+		"batch_instances": int(stats.get("entity_batch_instances", 0)),
+		"static_base_builds": int(stats.get("static_base_builds", 0)),
+	}
+	_perf_last_sample = sample
+	_perf_samples.append(sample)
+	if _perf_samples.size() > 240:
+		_perf_samples = _perf_samples.slice(_perf_samples.size() - 240)
+	_refresh_perf_overlay()
+	_publish_web_perf()
+
+
+func _refresh_perf_overlay() -> void:
+	if _perf_label == null:
+		return
+	var stats: Dictionary = view.get_render_stats() if view != null else {}
+	var s: Dictionary = _perf_last_sample
+	var js_txt := "n/a"
+	if s.has("js_heap_mb") and float(s.get("js_heap_mb", -1.0)) >= 0.0:
+		js_txt = "%.1fMB" % float(s.get("js_heap_mb", 0.0))
+	_perf_label.text = "FPS %.1f (1s min %.1f / avg %.1f)\n实体 %d = 粒子 %d + 批次 %d (%d 层)\n静态底图重建 %d 次 · 绘制调用 %d\n内存 静态 %.1fMB / JS %s\n节点 %d · 孤儿 %d" % [
+		_perf_last_fps,
+		_perf_min_fps_1s,
+		_perf_avg_fps,
+		int(stats.get("rendered_entities_total", 0)),
+		int(stats.get("particle_instances", 0)),
+		int(stats.get("entity_batch_instances", 0)),
+		int(stats.get("entity_batch_layers", 0)),
+		int(stats.get("static_base_builds", 0)),
+		int(s.get("draw_calls", 0)),
+		float(s.get("mem_mb", 0.0)),
+		js_txt,
+		int(s.get("objects", 0)),
+		int(s.get("orphans", 0)),
+	]
+
+
+func _publish_web_perf() -> void:
+	if not OS.has_feature("web"):
+		return
+	var stats: Dictionary = view.get_render_stats() if view != null else {}
+	var payload := {
+		"ready": true,
+		"stress_mode": _stress_mode,
+		"elapsed": snappedf(_perf_elapsed, 0.01),
+		"avg_fps": snappedf(_perf_avg_fps, 0.01),
+		"min_fps_1s": snappedf(_perf_min_fps_1s, 0.01),
+		"max_fps_1s": snappedf(_perf_max_fps_1s, 0.01),
+		"last_fps": snappedf(_perf_last_fps, 0.01),
+		"last_sample": _perf_last_sample,
+		"samples_count": _perf_samples.size(),
+		"recent_samples": _perf_samples.slice(maxi(0, _perf_samples.size() - 8)),
+		"render": stats,
+	}
+	JavaScriptBridge.eval("window.__tundraPerf = " + JSON.stringify(payload) + ";", false)
 
 
 func _publish_web_state() -> void:

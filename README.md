@@ -5,7 +5,7 @@
 - **在线试玩**：https://3shisan3.github.io/tundra-greenhouse/
 - **仓库**：https://github.com/3shisan3/tundra-greenhouse
 - **技术栈**：Godot 4.7.2 + GDScript（2D / `gl_compatibility` / Web nothreads 导出）
-- **当前阶段**：M4 打磨与发布中（M0 骨架与核心循环、M1 生存系统、M2 内容扩展 M2-1..M2-6、M3 深度 M3-1..M3-6 已全部交付；M4-1 完整音效与混音系统、M4-2 五步新手引导已完成，M4-3..M4-6 待做）
+- **当前阶段**：M4 打磨与发布已完成（M0 骨架与核心循环、M1 生存系统、M2 内容扩展、M3 深度、M4-1 音效混音、M4-2 五步引导、M4-3 性能缓存与 MultiMesh 压测、M4-4 Windows 桌面端导出、M4-5 文档与许可定稿、M4-6 发布前全量复核全部交付）
 
 ## 操作说明
 
@@ -30,7 +30,8 @@
 - **挑战模式与压力曲线（M3-5）**：场景菜单 `N` 内按 `1/2/3` 选场景，`4/5/6` 选挑战模式——标准（标准压力）、严寒（室外 -6℃、磨损 ×1.3、事件更密、腐败 ×1.15）、无尽（无期限、压力持续递增）；随天数推进寒潮降温/夜间骤降/设备磨损压力曲线逐日增强，状态条显示「寒潮压力%」
 - **音效与混音（M4-1）**：建造、拆除、收获、做饭、模块故障、极地寒潮风暴、胜利、失败等真实 CC0 音效接入实际事件；状态条提供主音量滑块（0–100%），`-` / `=` 微调音量，`M` 或顶栏「音效」按钮静音；主音量与静音状态持久化到 `user://audio_settings.json`，刷新后保持
 - **新手引导（M4-2）**：5 步交互引导「建热源 → 种作物 → 调速观察 → 收获 → 修通讯」，按实际操作自动检测并推进；左下引导面板可按「跳过」或「重看」，`I` 键 / 左上「引导[I]」按钮可收起或从第 1 步重看；进度持久化到 `user://tundra_tutorial.json`
-- **视图、面板与速度**：`Space` 暂停/恢复（显示暂停遮罩）、底栏切换 `停`/`1x`/`2x`、`H` 温度热力层、`L` 光照层、`U` 湿度层、`O` CO2 浓度层、`Tab` 折叠/展开队员详情、`M` 静音、`R` 重置
+- **性能压测与监测（M4-3）**：静态底图（雪地/岩块/墙体/地板）缓存到独立 `StaticBaseLayer`，只在场景切换或时段色调变化时重建；模块与作物精灵通过 `EntityBatchLayer` 按贴图合并为 11 层 MultiMesh 批量绘制（13 个实例），雪花粒子为 640 实例 MultiMesh（压测模式）；按 `F3` 开关性能浮层（实时 FPS、粒子/实体/批次数、静态底图重建次数、内存、节点/孤儿数），URL 追加 `?stress=1` 进入 640 粒子压测场景
+- **视图、面板与速度**：`Space` 暂停/恢复（显示暂停遮罩）、底栏切换 `停`/`1x`/`2x`、`H` 温度热力层、`L` 光照层、`U` 湿度层、`O` CO2 浓度层、`Tab` 折叠/展开队员详情、`M` 静音、`F3` 性能浮层、`R` 重置
 
 ## 本地构建与验收命令（PowerShell）
 
@@ -51,19 +52,36 @@ E:\Dev\Games\tundra-greenhouse\.venv\Scripts\python.exe tools\subset_font.py
 & "D:\Dev\Godot\godot.cmd" --headless --path "E:\Dev\Games\tundra-greenhouse" --export-release "Web"
 
 # 6. 本地 HTTP + Playwright 无头 Chromium 全交互冒烟与 60s 稳态验证
-python "E:\Dev\Games\tundra-greenhouse\tools\playwright_smoke.py" --docs "E:\Dev\Games\tundra-greenhouse\docs" --screenshot "E:\Dev\Games\ops\evidence\tundra-greenhouse-20261218.png" --soak-sec 60
+python "E:\Dev\Games\tundra-greenhouse\tools\playwright_smoke.py" --docs "E:\Dev\Games\tundra-greenhouse\docs" --screenshot "E:\Dev\Games\ops\evidence\tundra-greenhouse-20261219.png" --soak-sec 60
 
-# 7. M3-6 数值平衡自动化回归（30/45/60 天场景，约 3 分钟，22 项断言）
+# 7. 导出 Windows Desktop（产物 exe/pck 只留本地 artifacts/，.gitignore 已排除，不进仓库）
+New-Item -ItemType Directory -Force artifacts | Out-Null
+& "D:\Dev\Godot\godot.cmd" --headless --path "E:\Dev\Games\tundra-greenhouse" --export-release "Windows Desktop" "E:\Dev\Games\tundra-greenhouse\artifacts\tundra-greenhouse.exe"
+# 实测运行桌面端（600 帧后自动退出，退出码 0；OpenGL 3.3 NVIDIA RTX 5080）
+.\artifacts\tundra-greenhouse.exe --quit-after 600
+
+# 8. M4-3 真实渲染 60s 性能压测（640 MultiMesh 雪粒 + 13 批量实体 = 653 实体/粒子）
+python "E:\Dev\Games\tundra-greenhouse\tools\perf_stress.py" --headed --seconds 60 --screenshot "E:\Dev\Games\ops\evidence\tundra-greenhouse-perf-20261219.png" --evidence "E:\Dev\Games\ops\evidence\tundra-greenhouse-perf-20261219.json"
+
+# 9. M3-6 数值平衡自动化回归（30/45/60 天场景，约 3 分钟，22 项断言）
 & "D:\Dev\Godot\godot.cmd" --headless --path "E:\Dev\Games\tundra-greenhouse" --script "res://tools/balance_regression.gd"
 ```
+
+## 性能预算与桌面端实测（M4-3 / M4-4）
+
+- **静态底图缓存**：`scripts/static_base_layer.gd` 将 22×14=308 格雪地/岩块/墙体/地板烘焙到独立 CanvasItem 保留绘制列表，`scripts/greenhouse_view.gd` 每帧只做签名比对；60.1s 压测中仅因时段色调切换重建 4 次（非逐帧重绘）。
+- **MultiMesh 批量绘制**：`scripts/entity_batch_layer.gd` 把模块与作物精灵按贴图合并为 11 个 MultiMeshInstance2D 批次（13 实例），仅在建造/拆除/故障/生长阶段变化时重建（60s 内重建 4 次）；雪花为 140 实例（默认）/ 640 实例（`?stress=1`）MultiMesh，逐帧更新变换与颜色。
+- **真实渲染 60s 压测**（Web 导出 + Playwright Chromium 有头窗口，OpenGL 硬件渲染，`ops/evidence/tundra-greenhouse-perf-20261219.json`）：640 粒子 + 13 批量实体 = **653 实体/粒子**，连续 60.1s，Godot 平均 **171.1 FPS**、1s 最低 127.3 FPS、P5 160.9 FPS（目标 60 FPS）；JS 堆 50.0MB → 33.2MB（GC 波动，末 20s +9.7MB）、对象数 +36（末 20s +11）、孤儿节点 0、0 console error / 0 pageerror / 0 failed request，截图 482,120B。
+- **Windows 桌面端**：`export_presets.cfg` 新增 `Windows Desktop` preset（x86_64、独立 pck、console wrapper），导出 `artifacts/tundra-greenhouse.exe`（109,170,176B）+ `artifacts/tundra-greenhouse.pck`（920,064B），仅本地保留不进 git；实测启动 1.8s 时窗口标题为「冰原暖房」、OpenGL API 3.3.0 NVIDIA GeForce RTX 5080，`--quit-after 600` 正常退出码 0，无 GDScript 报错（仅沙箱环境禁止写 `user://` 日志/着色器缓存与读取系统证书库的引擎环境提示）。
 
 ## 目录结构
 
 - `data/`：JSON 配置表（`config.json`、`modules.json`、`crops.json`、`crew.json`（含 8 条正负特质）、`events.json` 23 个灾害/抉择事件、`scenarios.json` 3 个极地场景、`tech.json` 4 分支 12 项科技树、`achievements.json` 15 项成就、`difficulty.json` 3 种挑战模式、`chains.json` 4 条跨日事件链）
-- `scripts/`：扁平数组网格、电热与作物模拟、存档管理 `save_manager.gd`、成就管理 `achievement_manager.gd`、批量渲染与 `MultiMeshInstance2D` 雪花粒子、HUD 与自检脚本
-- `assets/`：复用于共享库的 CC0 美术/图标/音效与 OFL 字体子集（逐文件许可见 [LICENSES.md](LICENSES.md)）
+- `scripts/`：扁平数组网格、电热与作物模拟、存档管理 `save_manager.gd`、成就管理 `achievement_manager.gd`、静态底图缓存 `static_base_layer.gd`、MultiMesh 实体批处理 `entity_batch_layer.gd`、雪花 MultiMesh 粒子、HUD 与自检脚本
+- `assets/`：复用于共享库的 CC0 美术/图标/音效与 OFL 字体子集（逐文件许可见 [LICENSES.md](LICENSES.md)，82 个第三方文件全覆盖）
 - `docs/`：Web nothreads 导出产物（含空 `.gdignore` 防止回扫）
-- `tools/`：素材复制、字体子集化、Playwright 冒烟与 M3-6 数值平衡回归脚本
+- `tools/`：素材复制、字体子集化、Playwright 冒烟、M4-3 性能压测与 M3-6 数值平衡回归脚本
+- `artifacts/`：Windows 桌面端本地导出目录（`tundra-greenhouse.exe` / `.pck`，已 gitignore，不进仓库）
 
 ## 许可
 
