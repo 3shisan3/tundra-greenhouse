@@ -11,10 +11,10 @@
 
 ## 通用验收（每班都跑，不算里程碑内容）
 
-- [x] headless 可运行：`& "D:\Dev\Godot\godot.cmd" --headless --path . --quit-after 300` 退出码 0 无脚本错误；`headless_self_check.gd` 406/406 通过（含 M3-1 特质/士气、M3-2 事件链、M3-3 15 项成就、M3-4 存档 v2、M3-5 三挑战模式；M4-1 七类事件音效接入与主音量/静音持久化；M4-2 五步引导跳过/重看/持久化；0 警告 0 泄漏）
-- [x] Web 导出成功：导出到 `docs/index.html`（5,443B，sha256 `836ddb74cd16`）+ `docs/index.wasm`（39,514,754B，sha256 `fc74679e3b97`）+ `docs/index.pck`（903,704B，较上班 836,072B +67,632B：新增 sfx_storm.wav/sfx_victory.ogg/sfx_defeat.ogg 3 个 CC0 音效、音效设置与引导代码、字体子集 259.5KB→260.6KB），二次 `--import` 无回扫，无报错
-- [x] Playwright 冒烟 0 报错：`tools/playwright_smoke.py` 103/103 断言通过（含 M3 全流程回归、M4-1 15 条真实音效加载/音量±调节/静音与音量刷新持久化/建造与收获音效计数、M4-2 引导五步真实操作（建热源→种作物→调速观察→收获→修通讯）/跳过/重看/刷新保持完成态，60s soak 自然触发灾害与抉择），启动 0.90s，连续运行 61.6s（+2,204 帧）不崩，0 console error / 0 pageerror / 0 failed request，证据图 453,053B（`ops/evidence/tundra-greenhouse-20261218-1820.png`）中文与真实素材清晰
-- [x] 线上 200：`https://3shisan3.github.io/tundra-greenhouse/?v=<ts>` 返回 200（HTML 5,443B sha256 `836ddb74cd16`，index.pck 903,704B sha256 `7d5b7a668e6c`，index.wasm 39,514,754B sha256 `fc74679e3b97` 均与本地完全一致；commit 299102c）
+- [x] headless 可运行：`& "D:\Dev\Godot\godot.cmd" --headless --path . --quit-after 300` 退出码 0 无脚本错误；`headless_self_check.gd` 419/419 通过（含 M3-1 特质/士气、M3-2 事件链、M3-3 15 项成就、M3-4 存档 v2、M3-5 三挑战模式；M4-1 七类事件音效与主音量/静音持久化；M4-2 五步引导跳过/重看/持久化；M4-3 静态底图 308 格缓存不逐帧重建、模块+作物 MultiMesh 批次实例数精确匹配、压测模式 640 粒子 MultiMesh 实例与 ≥500 实体/粒子；0 警告 0 泄漏）
+- [x] Web 导出成功：导出到 `docs/index.html`（5,443B，sha256 `df7a06cd6952`）+ `docs/index.wasm`（39,514,754B，sha256 `fc74679e3b97`）+ `docs/index.pck`（920,064B，较上班 903,704B +16,360B：新增 static_base_layer/entity_batch_layer 脚本与 M4-3 压测遥测代码），二次 `--import` 无回扫，无报错
+- [x] Playwright 冒烟 0 报错：`tools/playwright_smoke.py` 108/108 断言通过（含 M3 全流程回归、M4-1 15 条真实音效/音量/静音持久化、M4-2 引导五步真实操作/跳过/重看/刷新保持、M4-3 MultiMesh 批次层与 140 粒子+批量实体渲染/F3 性能浮层开关），启动 1.03s，连续运行 61.4s（+2,044 帧）不崩，0 console error / 0 pageerror / 0 failed request，证据图 453,596B（`ops/evidence/tundra-greenhouse-20261219.png`）中文与真实素材清晰；M4-3 真实渲染 60.1s 压测（640 粒子+13 批量实体=653，有头 Chromium OpenGL 硬件渲染）平均 171.1 FPS、1s 最低 127.3 FPS、P5 160.9 FPS，静态底图仅随时段重建 4 次，JS 堆 50.0→33.2MB、对象 +36（末 20s +11）、孤儿 0，证据 `ops/evidence/tundra-greenhouse-perf-20261219.json/.png`
+- [x] 线上 200：`https://3shisan3.github.io/tundra-greenhouse/?v=<ts>` 返回 200（HTML 5,443B sha256 `df7a06cd6952`，index.pck 920,064B sha256 `efcbe7b0ef6a`，index.wasm 39,514,754B sha256 `fc74679e3b97` 均与本地完全一致；commit 8db4641）；外链 CDN 0、密钥泄漏 0、LICENSES.md 覆盖 assets/ 全部 82 个第三方文件且均为 CC0/OFL 白名单；Windows 桌面端 `artifacts/tundra-greenhouse.exe`（109,170,176B）+ `.pck`（920,064B）仅留本地不进 git，实测窗口标题「冰原暖房」、OpenGL 3.3 NVIDIA RTX 5080、`--quit-after 600` 退出码 0
 
 ## 里程碑
 
@@ -70,10 +70,12 @@
 |---|---|---|---|
 | M4-1 | 完整音效与混音系统 | 建造/收获/做饭/故障/风暴/胜利/失败 7 类真实 CC0 音效接入实际事件（新增 sfx_storm.wav/sfx_victory.ogg/sfx_defeat.ogg，LICENSES 82 文件）；状态条主音量滑块与 `-`/`=` 调节（0–100%）、`M` 静音，`user://audio_settings.json` 持久化并刷新恢复 | 已完成（2026-12-18） |
 | M4-2 | 5 步新手引导与提示 | 建热源→种作物→调速观察→收获→修通讯 5 步交互引导，按实际操作自动检测推进；面板「跳过」「重看」与 `I`/「引导[I]」按钮可跳过与重看，进度持久化 `user://tundra_tutorial.json` | 已完成（2026-12-18） |
-| M4-3 | 性能预算与压测（≥500 实体/粒子 60fps） | 静态底图缓存 + MultiMesh 批量绘制，压测场景 60s 稳帧无内存泄漏 | 待做 |
-| M4-4 | Windows 桌面端导出验证 | 配置 Windows Desktop preset，生成 `artifacts/tundra-greenhouse.exe` 并实测可跑 | 待做 |
-| M4-5 | README 与 LICENSES 许可清单定稿 | 文档覆盖玩法、操作、双端构建；所有第三方素材逐文件登记来源与许可 | 待做 |
-| M4-6 | 发布前全量复核 | 0 外链 CDN、0 密钥泄漏、Playwright 全流程 0 报错、线上 200 字节核对通过 | 待做 |
+| M4-3 | 性能预算与压测（≥500 实体/粒子 60fps） | 静态底图缓存 `StaticBaseLayer`（22×14=308 格只在场景/时段色调变化时重建）+ `EntityBatchLayer` 将模块与作物精灵按贴图合并为 11 层 MultiMesh（13 实例，状态变化才重建）+ 雪花 MultiMesh（默认 140 / `?stress=1` 640 实例）；F3 性能浮层与 `window.__tundraPerf` 遥测；有头 Chromium 真实 WebGL 渲染 60.1s：640 粒子+13 实体=653 实体/粒子，平均 171.1 FPS、1s 最低 127.3 FPS、P5 160.9 FPS，静态底图重建 4 次、JS 堆 50.0→33.2MB、对象 +36（末 20s +11）、孤儿 0、0 报错，证据 `ops/evidence/tundra-greenhouse-perf-20261219.json/.png` | 已完成（2026-12-19） |
+| M4-4 | Windows 桌面端导出验证 | `export_presets.cfg` 新增 Windows Desktop preset（x86_64、独立 pck、console wrapper、data/*.json 包含、tools/docs/artifacts 排除），导出 `artifacts/tundra-greenhouse.exe`（109,170,176B）+ `artifacts/tundra-greenhouse.pck`（920,064B）仅留本地 gitignore 不进仓库；实测启动 1.8s 窗口标题「冰原暖房」、OpenGL 3.3 NVIDIA RTX 5080、`--quit-after 600` 退出码 0 无脚本错误；README 写入双端构建与运行命令 | 已完成（2026-12-19） |
+| M4-5 | README 与 LICENSES 许可清单定稿 | README 补齐 M4-1..M4-6 玩法操作、Web/Windows 构建命令、性能预算与桌面端实测数据、目录结构；LICENSES.md 逐文件登记 82 个第三方文件（81 CC0 + 1 OFL 字体子集），脚本核对 `assets/` 实际 82 文件与清单一一对应、无遗漏无多余、全部为 CC0/OFL 白名单 | 已完成（2026-12-19） |
+| M4-6 | 发布前全量复核 | Playwright 全流程 108/108 断言 + 61.4s soak 0 console error / 0 pageerror / 0 failed request（启动 1.03s，证据图 453,596B）；headless 自检 419/419 与 `--quit-after 300` 退出 0；docs HTML/JS 无外链 CDN（仅引擎注释内文档 URL）；仓库无密钥/凭据/环境文件；线上 200 且 HTML 5,443B `df7a06cd6952` / pck 920,064B `efcbe7b0ef6a` / wasm 39,514,754B `fc74679e3b97` 与本地字节完全一致（commit 8db4641） | 已完成（2026-12-19） |
+
+> M4 全部完成，`phase=done` 进入维护期（30 天一轮，下次审查 2027-01-18）；维护期只修坏掉的（404/报错/崩溃），无外部信号不新增内容。
 
 ## 班次记录
 
@@ -88,3 +90,4 @@
 | 2026-12-17 | 18:20 | M2-5, M2-6 | M3-1..M3-6 / M4-1..M4-6 | M2 收口转 M3：M2-5 新增 `data/tech.json` 4 分支 12 项科技树（能源/农艺/环控/通讯，各 3 级带前置；消耗研究点/工时解锁并实时生效于储能/发电/耗电/生长/耗水/收获/热损/制热/磨损/研究/工时/通讯维修；`Y` 面板+状态条按钮+`1-4` 分支快捷解锁，存读档往返）；M2-6 实时统计累计发电/耗电、粮食产耗、收获、故障/维修/烹餐，每 1 秒采样趋势图+每日历史，`P` 面板+状态条按钮；字体子集 237.0KB；headless 264/264、--quit-after 300 退出 0，Web 导出 pck 735,672B，Playwright 69/69 + 61.5s 稳态 0 报错，线上 200 哈希一致 |
 | 2026-12-18 | 03:20 | M3-1, M3-2, M3-3, M3-4, M3-5, M3-6 | M4-1..M4-6 | M3 全部收口转 M4：M3-1 四队员 8 条正负特质 + 士气崩溃/鼓舞状态影响效率；M3-2 4 条跨日因果事件链（各 2 阶段 + 4 结局，前期抉择改变后续效果）；M3-3 15 项成就 + 弹窗 + user:// 持久化；M3-4 user:// 存档 v2（Z 存/F9 读、日末自动存档、SHA-256 校验、损坏/版本拒绝、刷新恢复）；M3-5 标准/严寒/无尽 3 模式与逐日寒潮/磨损压力曲线；M3-6 平衡回归 30/45/60 天 22/22 0 死锁，并调优模块磨损/耗水/热输出/反应堆 54W 与取暖寻路；headless 376/376、Playwright 84/84 + 61.5s 稳态 0 报错、线上 200 哈希一致 |
 | 2026-12-18 | 18:20 | M4-1, M4-2 | M4-3..M4-6 | 后端 antigravity quota 停用降级 codebuddy；M4-1 新增 3 个 CC0 音效把建造/收获/做饭/故障/风暴/胜利/失败七类真实音效接入事件（LICENSES.md 82 文件），状态条主音量滑块+`-`/`=` 快捷键+M 静音，user://audio_settings.json 持久化并刷新恢复；M4-2 五步引导（建热源→种作物→调速观察→收获→修通讯）自动检测推进，可跳过/重看并持久化；字体子集 260.6KB；headless 406/406 无警告无泄漏、--quit-after 300 退出 0，Playwright 103/103 + 61.6s 稳态 0 报错（证据图 453,053B）；commit 299102c |
+| 2026-12-19 | 03:20 | M4-3, M4-4, M4-5, M4-6 | 无（M4 全部收口，进入维护期） | 后端 antigravity quota 不可用降级 codebuddy；M4-3 静态底图缓存 StaticBaseLayer（308 格仅时段变化重建 4 次/60s）+ EntityBatchLayer 模块作物 MultiMesh 11 层 13 实例 + 雪花 640 实例压测，有头 Chromium 真实渲染 60.1s 653 实体/粒子平均 171.1 FPS、1s 最低 127.3 FPS、P5 160.9、JS 堆 50.0→33.2MB、对象 +36（末20s +11）、孤儿 0、0 报错；M4-4 Windows Desktop preset 导出 artifacts/tundra-greenhouse.exe 109,170,176B + pck 920,064B 仅本地，实测窗口标题「冰原暖房」OpenGL RTX 5080 退出码 0；M4-5 README 定稿+LICENSES 82/82 核对；M4-6 Playwright 108/108 + 61.4s soak 0 报错、无外链 CDN/密钥、线上 200 字节哈希一致（HTML 5,443B df7a06cd6952 / pck 920,064B efcbe7b0ef6a / wasm 39,514,754B fc74679e3b97）；headless 419/419、--quit-after 300 退出 0；commit 8db4641 |

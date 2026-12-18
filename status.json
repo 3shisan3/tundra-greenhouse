@@ -4,16 +4,20 @@
   "lane": "C",
   "tech": "Godot 4.7.2 + GDScript（2D / gl_compatibility / Web nothreads 导出）",
   "size": "XL",
-  "phase": "M4",
-  "milestone": "M4-1 完整音效与混音系统（建造/收获/做饭/故障/风暴/胜利/失败 7 类真实 CC0 音效接入实际事件，新增 storm/victory/defeat 3 个素材；状态条主音量滑块与 -/= 快捷键、M 静音，user://audio_settings.json 持久化并刷新恢复）；M4-2 五步新手引导（建热源→种作物→调速观察→收获→修通讯，按实际操作自动推进，可跳过/重看并持久化到 user://tundra_tutorial.json）",
+  "phase": "done",
+  "milestone": "M4-3 静态底图缓存+MultiMesh批量绘制（640粒子+13批量实体=653 真实渲染60.1s 平均171.1FPS/1s最低127.3FPS/无泄漏）；M4-4 Windows Desktop preset 导出 artifacts/tundra-greenhouse.exe+pck 实测运行退出0；M4-5 README 与 82 文件 LICENSES 定稿；M4-6 全量复核（Playwright 108/108+61.4s soak 0报错、无外链CDN/密钥、线上200字节哈希一致）",
   "repo": "3shisan3/tundra-greenhouse",
   "url": "https://3shisan3.github.io/tundra-greenhouse/",
   "artifact": "docs/index.html",
   "deploy_status": "ok",
-  "next_step": "进入 M4-3（性能预算与压测：静态底图缓存 + MultiMesh 批量绘制，≥500 实体/粒子 60s 稳帧无内存泄漏）",
+  "next_step": "维护期（2027-01-18 复审）：保持线上 200 与 Web/Windows 双端产物可用，仅修复 404/报错/崩溃，无外部反馈不新增内容",
   "blocked": false,
   "blocked_reason": "",
-  "shifts": 9,
+  "shifts": 10,
   "started_at": "2026-12-14T03:21:25+08:00",
-  "updated_at": "2026-12-18T19:03:46+08:00"
+  "updated_at": "2026-12-19T03:34:30+08:00",
+  "maintenance": {
+    "last_check": "2026-12-19",
+    "next_review": "2027-01-18"
+  }
 }
