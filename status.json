@@ -9,11 +9,11 @@
   "repo": "3shisan3/tundra-greenhouse",
   "url": "https://3shisan3.github.io/tundra-greenhouse/",
   "artifact": "docs/index.html",
-  "deploy_status": "pending",
+  "deploy_status": "ok",
   "next_step": "进入 M4-3（性能预算与压测：静态底图缓存 + MultiMesh 批量绘制，≥500 实体/粒子 60s 稳帧无内存泄漏）",
   "blocked": false,
   "blocked_reason": "",
   "shifts": 9,
   "started_at": "2026-12-14T03:21:25+08:00",
-  "updated_at": "2026-12-18T18:48:51+08:00"
+  "updated_at": "2026-12-18T19:03:46+08:00"
 }
