@@ -20,6 +20,10 @@ func _initialize() -> void:
 		DirAccess.remove_absolute("user://tundra_save.json")
 	if FileAccess.file_exists("user://tundra_achievements.json"):
 		DirAccess.remove_absolute("user://tundra_achievements.json")
+	if FileAccess.file_exists(SfxPlayer.SETTINGS_PATH):
+		DirAccess.remove_absolute(SfxPlayer.SETTINGS_PATH)
+	if FileAccess.file_exists("user://tundra_tutorial.json"):
+		DirAccess.remove_absolute("user://tundra_tutorial.json")
 	var loader := ConfigLoader.new()
 	_assert(loader.load_all(), "ConfigLoader.load_all() succeeds")
 	_assert(loader.buildable_ids.size() == 10, "10 buildable modules loaded for M2-2 (got %d)" % loader.buildable_ids.size())
@@ -1229,6 +1233,10 @@ func _initialize() -> void:
 		DirAccess.remove_absolute("user://tundra_save.json")
 	if FileAccess.file_exists("user://tundra_achievements.json"):
 		DirAccess.remove_absolute("user://tundra_achievements.json")
+	if FileAccess.file_exists(SfxPlayer.SETTINGS_PATH):
+		DirAccess.remove_absolute(SfxPlayer.SETTINGS_PATH)
+	if FileAccess.file_exists("user://tundra_tutorial.json"):
+		DirAccess.remove_absolute("user://tundra_tutorial.json")
 	var main_packed: PackedScene = load("res://scenes/main.tscn")
 	_assert(main_packed != null, "Main scene loads cleanly")
 	if main_packed != null:
@@ -1246,7 +1254,7 @@ func _process(_delta: float) -> bool:
 	if _main_node != null:
 		var st0: Dictionary = _main_node.call("get_hud_state")
 		_assert(bool(st0.get("ready", false)), "Main HUD initializes cleanly")
-		_assert(int(st0.get("sfx_loaded", 0)) == 12, "All 12 Kenney CC0 SFX streams loaded (got %d)" % int(st0.get("sfx_loaded", 0)))
+		_assert(int(st0.get("sfx_loaded", 0)) == 15, "All 15 CC0 SFX streams loaded (got %d)" % int(st0.get("sfx_loaded", 0)))
 		_assert(not bool(st0.get("pause_overlay_visible", true)), "Pause overlay hidden on startup")
 		_assert(not bool(st0.get("schedule_open", true)), "Schedule panel hidden on startup")
 
@@ -1475,6 +1483,97 @@ func _process(_delta: float) -> bool:
 		_assert(bool(st_ach1.get("achievement_popup_visible", false)) and not String(st_ach1.get("achievement_popup_name", "")).is_empty(), "Achievement unlock shows popup with name (%s)" % String(st_ach1.get("achievement_popup_name", "")))
 		if _main_node._achievement_manager != null:
 			_main_node._achievement_manager.clear_progress()
+
+		# --- M4-1: seven event SFX classes + master volume / mute persistence ---
+		print("Running M4-1 audio checks...")
+		var m4_sfx: SfxPlayer = _main_node.sfx
+		_assert(m4_sfx.has_stream("storm") and m4_sfx.has_stream("victory") and m4_sfx.has_stream("defeat"), "M4-1 storm/victory/defeat streams loaded")
+		_assert(m4_sfx.get_volume_percent() == 80, "M4-1 default master volume is 80%% (got %d%%)" % m4_sfx.get_volume_percent())
+		_assert(is_equal_approx(m4_sfx.set_volume_percent(140), 1.0) and m4_sfx.get_volume_percent() == 100, "M4-1 volume clamps to 100%%")
+		_assert(is_equal_approx(m4_sfx.set_volume_percent(-30), 0.0) and m4_sfx.get_volume_percent() == 0, "M4-1 volume clamps to 0%%")
+		m4_sfx.set_volume_percent(55)
+		_assert(FileAccess.file_exists(SfxPlayer.SETTINGS_PATH), "M4-1 volume change writes user:// audio settings")
+		var audio_raw := FileAccess.get_file_as_string(SfxPlayer.SETTINGS_PATH)
+		_assert(audio_raw.contains("0.55") and audio_raw.contains("\"muted\":true"), "M4-1 audio settings stores muted=true & volume=0.55 (%s)" % audio_raw.strip_edges())
+		var sfx_reload := SfxPlayer.new()
+		_main_node.add_child(sfx_reload)
+		_assert(sfx_reload.muted and sfx_reload.get_volume_percent() == 55, "M4-1 new SfxPlayer restores persisted mute & volume (muted=%s, vol=%d%%)" % [str(sfx_reload.muted), sfx_reload.get_volume_percent()])
+		_main_node.remove_child(sfx_reload)
+		sfx_reload.free()
+		m4_sfx.set_muted(true)
+		m4_sfx.set_volume_percent(80)
+		_main_node.call("select_scenario", "standard_station")
+		_main_node.call("_select_tool", "heater")
+		_main_node.call("_on_grid_left_click", Vector2i(12, 8))
+		var gi_harv: int = _main_node.sim.grid.idx(10, 6)
+		_main_node.sim.grid.crop_progress[gi_harv] = 1.0
+		var harv_res_m4: Dictionary = _main_node.sim.try_harvest(10, 6)
+		_main_node.sim.add_fresh_food("frost_sprout", 4, 100.0)
+		var cook_res_m4: Dictionary = _main_node.sim.try_cook_hot_meal(false)
+		var fault_res_m4: Dictionary = _main_node.sim.trigger_module_fault(12, 8)
+		var storm_res_m4: Dictionary = _main_node.sim.trigger_event_now("polar_storm")
+		_main_node.sim._finish_game("victory", "M4-1 test")
+		_main_node.sim._finish_game("defeat", "M4-1 test")
+		_assert(bool(harv_res_m4.get("ok", false)), "M4-1 harvest event executes for wiring test")
+		_assert(bool(cook_res_m4.get("ok", false)), "M4-1 cook event executes for wiring test (%s)" % String(cook_res_m4.get("reason", "ok")))
+		_assert(bool(fault_res_m4.get("ok", false)), "M4-1 fault event executes for wiring test")
+		_assert(bool(storm_res_m4.get("ok", false)), "M4-1 polar storm event executes for wiring test")
+		_assert(m4_sfx.get_play_count("build") >= 1, "M4-1 build event triggers build SFX")
+		_assert(m4_sfx.get_play_count("harvest") >= 1, "M4-1 harvest event triggers harvest SFX")
+		_assert(m4_sfx.get_play_count("cook") >= 1, "M4-1 cook event triggers cook SFX")
+		_assert(m4_sfx.get_play_count("fault") >= 1, "M4-1 module fault triggers fault SFX")
+		_assert(m4_sfx.get_play_count("storm") >= 1, "M4-1 polar storm triggers storm SFX")
+		_assert(m4_sfx.get_play_count("victory") >= 1 and m4_sfx.get_play_count("defeat") >= 1, "M4-1 victory/defeat outcomes trigger distinct SFX")
+		_assert(String(m4_sfx.get_last_played()) == "defeat", "M4-1 last played SFX after defeat is defeat")
+
+		# --- M4-2: skippable/replayable 5-step interactive tutorial ---
+		print("Running M4-2 tutorial checks...")
+		_main_node.call("select_scenario", "standard_station")
+		_main_node.call("tutorial_replay")
+		var tu0: Dictionary = _main_node.call("get_hud_state")
+		_assert(bool(tu0.get("tutorial_visible", false)) and String(tu0.get("tutorial_status", "")) == "pending" and int(tu0.get("tutorial_step_index", -1)) == 0 and String(tu0.get("tutorial_step_key", "")) == "heat" and int(tu0.get("tutorial_total", 0)) == 5, "M4-2 tutorial starts at step 1/5 heat")
+		_main_node.call("tutorial_skip")
+		var tu_skip: Dictionary = _main_node.call("get_hud_state")
+		_assert(not bool(tu_skip.get("tutorial_visible", true)) and String(tu_skip.get("tutorial_status", "")) == "skipped" and bool(tu_skip.get("tutorial_skipped", false)), "M4-2 skip button hides guide and marks skipped")
+		_assert(FileAccess.get_file_as_string("user://tundra_tutorial.json").contains("skipped"), "M4-2 skipped state persisted to user://")
+		_main_node.call("_load_tutorial_state")
+		_main_node.call("_refresh_tutorial_ui")
+		_assert(String((_main_node.call("get_hud_state") as Dictionary).get("tutorial_status", "")) == "skipped", "M4-2 reload keeps skipped tutorial state")
+		_main_node.call("tutorial_replay")
+		var tu_rp: Dictionary = _main_node.call("get_hud_state")
+		_assert(bool(tu_rp.get("tutorial_visible", false)) and int(tu_rp.get("tutorial_step_index", -1)) == 0, "M4-2 replay restarts guide at step 1")
+		_main_node.call("_select_tool", "heater")
+		_main_node.call("_on_grid_left_click", Vector2i(12, 8))
+		var tu1: Dictionary = _main_node.call("get_hud_state")
+		_assert(int(tu1.get("tutorial_step_index", -1)) == 1 and String(tu1.get("tutorial_step_key", "")) == "plant", "M4-2 step1 building heat advances to step2 plant")
+		_main_node.call("_select_tool", "planter")
+		_main_node.call("_on_grid_left_click", Vector2i(13, 8))
+		var tu2: Dictionary = _main_node.call("get_hud_state")
+		_assert(int(tu2.get("tutorial_step_index", -1)) == 2 and String(tu2.get("tutorial_step_key", "")) == "speed", "M4-2 step2 building planter advances to step3 speed")
+		_main_node.call("_change_sim_speed", 2.0)
+		var tu3: Dictionary = _main_node.call("get_hud_state")
+		_assert(int(tu3.get("tutorial_step_index", -1)) == 3 and String(tu3.get("tutorial_step_key", "")) == "harvest", "M4-2 step3 speed change advances to step4 harvest")
+		var gi_tut: int = _main_node.sim.grid.idx(10, 6)
+		_main_node.sim.grid.crop_progress[gi_tut] = 1.0
+		_main_node.sim.try_harvest(10, 6)
+		var tu4: Dictionary = _main_node.call("get_hud_state")
+		_assert(int(tu4.get("tutorial_step_index", -1)) == 4 and String(tu4.get("tutorial_step_key", "")) == "comm", "M4-2 step4 harvesting advances to step5 comm")
+		_main_node.sim.comm_repair_pct = minf(100.0, _main_node.sim.comm_repair_pct + 1.0)
+		_main_node.call("_check_tutorial_progress")
+		var tu5: Dictionary = _main_node.call("get_hud_state")
+		_assert(String(tu5.get("tutorial_status", "")) == "completed" and bool(tu5.get("tutorial_completed", false)) and not bool(tu5.get("tutorial_visible", true)), "M4-2 step5 comm progress completes tutorial and hides panel")
+		_assert(FileAccess.get_file_as_string("user://tundra_tutorial.json").contains("completed"), "M4-2 completion persisted to user://")
+		_main_node.call("tutorial_replay")
+		var tu6: Dictionary = _main_node.call("get_hud_state")
+		_assert(bool(tu6.get("tutorial_visible", false)) and int(tu6.get("tutorial_step_index", -1)) == 0 and String(tu6.get("tutorial_status", "")) == "pending", "M4-2 tutorial can be replayed after completion")
+		_main_node.call("tutorial_skip")
+		if FileAccess.file_exists("user://tundra_tutorial.json"):
+			DirAccess.remove_absolute("user://tundra_tutorial.json")
+		if FileAccess.file_exists(SfxPlayer.SETTINGS_PATH):
+			DirAccess.remove_absolute(SfxPlayer.SETTINGS_PATH)
+		_main_node.sfx.set_muted(true)
+		if FileAccess.file_exists(SfxPlayer.SETTINGS_PATH):
+			DirAccess.remove_absolute(SfxPlayer.SETTINGS_PATH)
 
 		root.remove_child(_main_node)
 		_main_node.free()

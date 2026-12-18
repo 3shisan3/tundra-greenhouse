@@ -5,15 +5,15 @@
   "tech": "Godot 4.7.2 + GDScript（2D / gl_compatibility / Web nothreads 导出）",
   "size": "XL",
   "phase": "M4",
-  "milestone": "M3 全部收口：M3-1 队员特质与士气机制；M3-2 四条跨日因果事件链；M3-3 15 项成就与 user:// 持久化；M3-4 user:// 存档 v2（Z 存/F9 读、日末自动存档、SHA-256 校验、版本/损坏拒绝、刷新恢复）；M3-5 标准/严寒/无尽挑战模式与逐日压力曲线；M3-6 30/45/60 天平衡批量回归 22/22 0 死锁（调优磨损/耗水/供热/反应堆 54W 与取暖寻址）",
+  "milestone": "M4-1 完整音效与混音系统（建造/收获/做饭/故障/风暴/胜利/失败 7 类真实 CC0 音效接入实际事件，新增 storm/victory/defeat 3 个素材；状态条主音量滑块与 -/= 快捷键、M 静音，user://audio_settings.json 持久化并刷新恢复）；M4-2 五步新手引导（建热源→种作物→调速观察→收获→修通讯，按实际操作自动推进，可跳过/重看并持久化到 user://tundra_tutorial.json）",
   "repo": "3shisan3/tundra-greenhouse",
   "url": "https://3shisan3.github.io/tundra-greenhouse/",
   "artifact": "docs/index.html",
-  "deploy_status": "ok",
-  "next_step": "进入 M4-1（完整音效与混音系统：覆盖建造/收获/做饭/故障/风暴/胜利/失败音效与主音量/静音持久化）",
+  "deploy_status": "pending",
+  "next_step": "进入 M4-3（性能预算与压测：静态底图缓存 + MultiMesh 批量绘制，≥500 实体/粒子 60s 稳帧无内存泄漏）",
   "blocked": false,
   "blocked_reason": "",
-  "shifts": 8,
+  "shifts": 9,
   "started_at": "2026-12-14T03:21:25+08:00",
-  "updated_at": "2026-12-18T03:59:16+08:00"
+  "updated_at": "2026-12-18T18:48:51+08:00"
 }

@@ -34,6 +34,12 @@ PACKS = {
         "https://kenney.nl/assets/interface-sounds",
         "CC0 1.0",
     ),
+    "oga-8bit-sfx-512": (
+        "512 Sound Effects (8-bit style)",
+        "SubspaceAudio",
+        "https://opengameart.org/content/512-sound-effects-8-bit-style",
+        "CC0 1.0",
+    ),
 }
 
 # (dest_rel_in_project, pack_id, src_rel_in_pack)
@@ -122,6 +128,10 @@ FILE_MAP: list[tuple[str, str, str]] = [
     ("assets/audio/sfx_repair.ogg", "kenney-interface-sounds", "Audio/confirmation_002.ogg"),
     ("assets/audio/sfx_alert.ogg", "kenney-interface-sounds", "Audio/error_008.ogg"),
     ("assets/audio/sfx_cook.ogg", "kenney-interface-sounds", "Audio/confirmation_004.ogg"),
+    # M4-1 added SFX: storm (CC0 noise), victory/defeat (Kenney Interface)
+    ("assets/audio/sfx_storm.wav", "oga-8bit-sfx-512", "General Sounds/Weird Sounds/sfx_sound_noise.wav"),
+    ("assets/audio/sfx_victory.ogg", "kenney-interface-sounds", "Audio/maximize_006.ogg"),
+    ("assets/audio/sfx_defeat.ogg", "kenney-interface-sounds", "Audio/minimize_006.ogg"),
 ]
 
 

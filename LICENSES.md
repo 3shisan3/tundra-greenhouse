@@ -2,7 +2,7 @@
 
 本项目（冰原暖房 / `tundra-greenhouse`）原创代码采用 MIT 许可；以下所有第三方美术、图标、音效与字体均来自共享素材库 `E:\Dev\Assets\` 且满足合规白名单（CC0 / OFL）。
 
-共登记第三方文件 **79** 个（CC0 素材 78 个 + OFL 字体子集 1 个）。
+共登记第三方文件 **82** 个（CC0 素材 81 个 + OFL 字体子集 1 个）。
 
 | 项目内路径 | 素材包与原文件 | 官方来源 URL | 作者 | 许可 |
 |---|---|---|---|---|
@@ -84,6 +84,9 @@
 | `assets/audio/sfx_repair.ogg` | Kenney Interface Sounds (`Audio/confirmation_002.ogg`) | https://kenney.nl/assets/interface-sounds | Kenney | CC0 1.0 |
 | `assets/audio/sfx_alert.ogg` | Kenney Interface Sounds (`Audio/error_008.ogg`) | https://kenney.nl/assets/interface-sounds | Kenney | CC0 1.0 |
 | `assets/audio/sfx_cook.ogg` | Kenney Interface Sounds (`Audio/confirmation_004.ogg`) | https://kenney.nl/assets/interface-sounds | Kenney | CC0 1.0 |
+| `assets/audio/sfx_storm.wav` | 512 Sound Effects (8-bit style) (`General Sounds/Weird Sounds/sfx_sound_noise.wav`) | https://opengameart.org/content/512-sound-effects-8-bit-style | SubspaceAudio | CC0 1.0 |
+| `assets/audio/sfx_victory.ogg` | Kenney Interface Sounds (`Audio/maximize_006.ogg`) | https://kenney.nl/assets/interface-sounds | Kenney | CC0 1.0 |
+| `assets/audio/sfx_defeat.ogg` | Kenney Interface Sounds (`Audio/minimize_006.ogg`) | https://kenney.nl/assets/interface-sounds | Kenney | CC0 1.0 |
 | `assets/fonts/NotoSansSC-Subset.otf` | Noto Sans SC Medium (Subset of `NotoSansSC-Medium.otf`) | https://github.com/notofonts/noto-cjk | Google / Adobe (Noto CJK Project) | SIL OFL 1.1 |
 
 ## 字体许可声明（SIL Open Font License 1.1）

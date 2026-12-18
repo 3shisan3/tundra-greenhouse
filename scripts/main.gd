@@ -176,6 +176,63 @@ var _toast_timer: float = 0.0
 var _hud_refresh_timer: float = 0.0
 var _frame_count: int = 0
 
+# M4-1: master volume controls
+var _volume_slider: HSlider
+var _vol_label: Label
+var _updating_volume_slider: bool = false
+
+# M4-2: interactive 5-step tutorial
+const TUTORIAL_PATH := "user://tundra_tutorial.json"
+const TUTORIAL_VERSION := 1
+const TUTORIAL_TOTAL := 5
+const TUTORIAL_STEP_DEFS := [
+	{
+		"key": "heat",
+		"name": "建热源",
+		"title": "建造热源",
+		"body": "按 3 选择加热器（或按 9 选择地源热泵），在温室内空地左键放置，为舱室提供热量。",
+		"hint": "按 3 后在室内空地点击建造加热器",
+	},
+	{
+		"key": "plant",
+		"name": "种作物",
+		"title": "种下作物",
+		"body": "按 1 选择种植架并在室内空地建造（自动播种当前作物），或选中已有种植架按 V 切换品种。",
+		"hint": "按 1 建造种植架，或选中种植架按 V 换种",
+	},
+	{
+		"key": "speed",
+		"name": "调速观察",
+		"title": "调速观察",
+		"body": "按底栏倍速按钮或 Space 调整时间倍速（1x/2x/暂停），观察作物生长与队员作业。",
+		"hint": "点击 2x 加速或按 Space 暂停/恢复",
+	},
+	{
+		"key": "harvest",
+		"name": "收获",
+		"title": "收获成熟作物",
+		"body": "切回检视模式（Esc/0），左键点击带有金色脉冲框的成熟种植架，收获口粮与建材。",
+		"hint": "成熟后左键点击种植架收获",
+	},
+	{
+		"key": "comm",
+		"name": "修通讯",
+		"title": "修复通讯塔",
+		"body": "确保有队员值守通讯班次（按 J 可调整排班），让通讯修复进度继续推进直至接通救援信号。",
+		"hint": "让时间流逝，通讯修复进度推进即完成",
+	},
+]
+var _tutorial_panel: PanelContainer
+var _tutorial_title: Label
+var _tutorial_steps_label: Label
+var _tutorial_body: Label
+var _tutorial_hint_label: Label
+var _tutorial_open_btn: Button
+var _tutorial_visible: bool = false
+var _tutorial_step: int = 0
+var _tutorial_status: String = "pending"
+var _tutorial_comm_baseline: float = 0.0
+
 
 func _ready() -> void:
 	config_loader = ConfigLoader.new()
@@ -230,10 +287,12 @@ func _ready() -> void:
 
 	sfx = SfxPlayer.new()
 	add_child(sfx)
+	_load_tutorial_state()
 
 	view.setup(sim)
 	_center_camera()
 	_build_hud()
+	_refresh_tutorial_ui()
 	_select_tool("inspect")
 	_refresh_hud()
 	if not _last_save_message.is_empty():
@@ -269,6 +328,7 @@ func _process(delta: float) -> void:
 		_achievement_popup_timer -= delta
 		if _achievement_popup_timer <= 0.0:
 			_advance_achievement_popup()
+	_check_tutorial_progress()
 
 
 func _check_achievements() -> Array[Dictionary]:
@@ -447,6 +507,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			KEY_SPACE:
 				sim.toggle_pause()
 				sfx.play("toggle")
+				_notify_tutorial_action("speed", "")
 				_refresh_hud()
 				_publish_web_state()
 				get_viewport().set_input_as_handled()
@@ -562,6 +623,24 @@ func _unhandled_input(event: InputEvent) -> void:
 				get_viewport().set_input_as_handled()
 			KEY_M:
 				_toggle_mute()
+			KEY_MINUS:
+				_change_volume_step(-10)
+				get_viewport().set_input_as_handled()
+			KEY_KP_SUBTRACT:
+				_change_volume_step(-10)
+				get_viewport().set_input_as_handled()
+			KEY_EQUAL:
+				_change_volume_step(10)
+				get_viewport().set_input_as_handled()
+			KEY_PLUS:
+				_change_volume_step(10)
+				get_viewport().set_input_as_handled()
+			KEY_KP_ADD:
+				_change_volume_step(10)
+				get_viewport().set_input_as_handled()
+			KEY_I:
+				_tutorial_toggle_key()
+				get_viewport().set_input_as_handled()
 			KEY_R:
 				_reset_run()
 				_show_toast("温室站已重置至第 1 天", false)
@@ -597,7 +676,10 @@ func _on_grid_left_click(cell: Vector2i) -> void:
 		sfx.play("demolish" if bool(res.get("ok", false)) else "error")
 	else:
 		var res := sim.try_build(cell.x, cell.y, view.active_tool)
-		sfx.play("build" if bool(res.get("ok", false)) else "error")
+		var build_ok := bool(res.get("ok", false))
+		sfx.play("build" if build_ok else "error")
+		if build_ok:
+			_notify_tutorial_action("build", view.active_tool)
 	_refresh_hud()
 	_publish_web_state()
 
@@ -671,7 +753,10 @@ func _cycle_selected_planter_crop() -> void:
 	if not sim.grid.in_bounds(cell.x, cell.y):
 		return
 	var res := sim.cycle_planter_crop(cell.x, cell.y)
-	sfx.play("click" if bool(res.get("ok", false)) else "error")
+	var crop_ok := bool(res.get("ok", false))
+	sfx.play("click" if crop_ok else "error")
+	if crop_ok:
+		_notify_tutorial_action("plant", "")
 	_refresh_hud()
 	_publish_web_state()
 
@@ -713,6 +798,252 @@ func toggle_crew_collapsed() -> bool:
 	return _crew_collapsed
 
 
+func _change_sim_speed(value: float) -> void:
+	if sim == null:
+		return
+	sim.set_speed(value)
+	sfx.play("toggle")
+	_notify_tutorial_action("speed", "")
+	_refresh_hud()
+	_publish_web_state()
+
+
+func _on_volume_slider_changed(v: float) -> void:
+	if _updating_volume_slider or sfx == null:
+		return
+	sfx.set_volume_percent(int(round(v)))
+	_sync_volume_ui()
+	_publish_web_state()
+
+
+func _sync_volume_ui() -> void:
+	if sfx == null:
+		return
+	var pct := sfx.get_volume_percent()
+	_updating_volume_slider = true
+	if _volume_slider != null:
+		_volume_slider.value = pct
+		_volume_slider.tooltip_text = "主音量 %d%%（快捷键 - / = 调节，M 静音）" % pct
+	if _vol_label != null:
+		_vol_label.text = "%d%%" % pct
+	_updating_volume_slider = false
+
+
+func _change_volume_step(delta_pct: int) -> void:
+	if sfx == null:
+		return
+	var pct := clampi(sfx.get_volume_percent() + delta_pct, 0, 100)
+	sfx.set_volume_percent(pct)
+	_sync_volume_ui()
+	_show_toast("主音量：%d%%%s" % [pct, "（已静音）" if sfx.muted else ""], false)
+	if not sfx.muted:
+		sfx.play("toggle")
+	_publish_web_state()
+
+
+func _load_tutorial_state() -> void:
+	_tutorial_status = "pending"
+	_tutorial_step = 0
+	if FileAccess.file_exists(TUTORIAL_PATH):
+		var f := FileAccess.open(TUTORIAL_PATH, FileAccess.READ)
+		if f != null:
+			var raw := f.get_as_text()
+			f.close()
+			var parsed: Variant = JSON.parse_string(raw)
+			if parsed is Dictionary and int((parsed as Dictionary).get("version", 0)) == TUTORIAL_VERSION:
+				var d := parsed as Dictionary
+				var st := String(d.get("status", "pending"))
+				if st == "pending" or st == "skipped" or st == "completed":
+					_tutorial_status = st
+				_tutorial_step = clampi(int(d.get("step", 0)), 0, TUTORIAL_TOTAL - 1)
+	_tutorial_visible = (_tutorial_status == "pending")
+	_tutorial_comm_baseline = sim.comm_repair_pct if sim != null else 0.0
+
+
+func _save_tutorial_state() -> bool:
+	var f := FileAccess.open(TUTORIAL_PATH, FileAccess.WRITE)
+	if f == null:
+		return false
+	f.store_string(JSON.stringify({
+		"version": TUTORIAL_VERSION,
+		"status": _tutorial_status,
+		"step": _tutorial_step,
+	}))
+	f.close()
+	return true
+
+
+func _build_tutorial_ui() -> void:
+	_tutorial_open_btn = _make_action_btn("引导[I]", "res://assets/icons/ico_info.png", false, func(): _tutorial_toggle_key(), 78)
+	_tutorial_open_btn.anchor_left = 0.0
+	_tutorial_open_btn.anchor_top = 0.0
+	_tutorial_open_btn.offset_left = 10
+	_tutorial_open_btn.offset_top = 106
+	_tutorial_open_btn.offset_right = 88
+	_tutorial_open_btn.offset_bottom = 132
+	_tutorial_open_btn.custom_minimum_size = Vector2(78, 24)
+	_tutorial_open_btn.z_index = 60
+	_tutorial_open_btn.tooltip_text = "新手引导：点击或按 I 跳过/重看 5 步交互引导"
+	_ui_root.add_child(_tutorial_open_btn)
+
+	_tutorial_panel = PanelContainer.new()
+	_tutorial_panel.anchor_left = 0.0
+	_tutorial_panel.anchor_right = 0.0
+	_tutorial_panel.anchor_top = 1.0
+	_tutorial_panel.anchor_bottom = 1.0
+	_tutorial_panel.offset_left = 10
+	_tutorial_panel.offset_right = 366
+	_tutorial_panel.offset_top = -312
+	_tutorial_panel.offset_bottom = -96
+	_tutorial_panel.z_index = 58
+	_tutorial_panel.add_theme_stylebox_override("panel", _make_panel_style(Color(0.06, 0.12, 0.20, 0.95), Color(0.42, 0.84, 0.98, 0.92), 9, 12, 9))
+	_tutorial_panel.visible = false
+	_ui_root.add_child(_tutorial_panel)
+
+	var tvbox := VBoxContainer.new()
+	tvbox.add_theme_constant_override("separation", 5)
+	_tutorial_panel.add_child(tvbox)
+
+	_tutorial_title = Label.new()
+	_tutorial_title.add_theme_font_size_override("font_size", 14)
+	_tutorial_title.add_theme_color_override("font_color", Color(0.62, 0.92, 1.0))
+	tvbox.add_child(_tutorial_title)
+
+	_tutorial_steps_label = Label.new()
+	_tutorial_steps_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_tutorial_steps_label.add_theme_font_size_override("font_size", 11)
+	_tutorial_steps_label.add_theme_color_override("font_color", Color(0.80, 0.90, 0.98))
+	tvbox.add_child(_tutorial_steps_label)
+
+	_tutorial_body = Label.new()
+	_tutorial_body.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_tutorial_body.add_theme_font_size_override("font_size", 12)
+	_tutorial_body.add_theme_color_override("font_color", Color(0.94, 0.96, 1.0))
+	tvbox.add_child(_tutorial_body)
+
+	_tutorial_hint_label = Label.new()
+	_tutorial_hint_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_tutorial_hint_label.add_theme_font_size_override("font_size", 11)
+	_tutorial_hint_label.add_theme_color_override("font_color", Color(1.0, 0.86, 0.46))
+	tvbox.add_child(_tutorial_hint_label)
+
+	var tbtn_row := HBoxContainer.new()
+	tbtn_row.add_theme_constant_override("separation", 6)
+	tbtn_row.alignment = BoxContainer.ALIGNMENT_END
+	tvbox.add_child(tbtn_row)
+
+	var tbtn_skip := _make_action_btn("跳过", "", false, func(): tutorial_skip(), 62)
+	tbtn_skip.custom_minimum_size = Vector2(62, 24)
+	tbtn_row.add_child(tbtn_skip)
+	var tbtn_replay := _make_action_btn("重看", "", false, func(): tutorial_replay(), 62)
+	tbtn_replay.custom_minimum_size = Vector2(62, 24)
+	tbtn_row.add_child(tbtn_replay)
+
+
+func _refresh_tutorial_ui() -> void:
+	if _tutorial_panel == null:
+		return
+	var is_active := (_tutorial_status == "pending") and _tutorial_visible
+	_tutorial_panel.visible = is_active
+	if _tutorial_open_btn != null:
+		_tutorial_open_btn.text = "收起[I]" if is_active else "引导[I]"
+	if not is_active:
+		return
+	var def: Dictionary = TUTORIAL_STEP_DEFS[_tutorial_step]
+	var steps_text := ""
+	for i in range(TUTORIAL_STEP_DEFS.size()):
+		var mark := "·"
+		if i < _tutorial_step:
+			mark = "★"
+		elif i == _tutorial_step:
+			mark = "▶"
+		if i > 0:
+			steps_text += " "
+		steps_text += "%s%d.%s" % [mark, i + 1, String((TUTORIAL_STEP_DEFS[i] as Dictionary).get("name", ""))]
+	_tutorial_title.text = "新手引导 · 第 %d/%d 步 · %s" % [_tutorial_step + 1, TUTORIAL_TOTAL, String(def.get("title", ""))]
+	_tutorial_steps_label.text = steps_text
+	_tutorial_body.text = String(def.get("body", ""))
+	_tutorial_hint_label.text = "提示：%s" % String(def.get("hint", ""))
+
+
+func _notify_tutorial_action(kind: String, payload: String = "") -> void:
+	if _tutorial_status != "pending" or not _tutorial_visible:
+		return
+	var key := String((TUTORIAL_STEP_DEFS[_tutorial_step] as Dictionary).get("key", ""))
+	var matched := false
+	match key:
+		"heat":
+			matched = kind == "build" and (payload == "heater" or payload == "heat_pump")
+		"plant":
+			matched = kind == "plant" or (kind == "build" and payload == "planter")
+		"speed":
+			matched = kind == "speed"
+		"harvest":
+			matched = kind == "harvest"
+	if matched:
+		_complete_tutorial_step()
+
+
+func _complete_tutorial_step() -> void:
+	if _tutorial_step >= TUTORIAL_TOTAL - 1:
+		_tutorial_status = "completed"
+		_tutorial_visible = false
+		_save_tutorial_state()
+		_refresh_tutorial_ui()
+		_show_toast("新手引导完成！按 I 或「引导」可随时重看", false)
+		sfx.play("repair")
+		_publish_web_state()
+		return
+	var done_num := _tutorial_step + 1
+	_tutorial_step += 1
+	var next_def: Dictionary = TUTORIAL_STEP_DEFS[_tutorial_step]
+	if String(next_def.get("key", "")) == "comm" and sim != null:
+		_tutorial_comm_baseline = sim.comm_repair_pct
+	_save_tutorial_state()
+	_refresh_tutorial_ui()
+	_show_toast("引导第 %d/5 步完成，下一步：%s" % [done_num, String(next_def.get("title", ""))], false)
+	sfx.play("click")
+	_publish_web_state()
+
+
+func _check_tutorial_progress() -> void:
+	if _tutorial_status != "pending" or not _tutorial_visible or sim == null:
+		return
+	var key := String((TUTORIAL_STEP_DEFS[_tutorial_step] as Dictionary).get("key", ""))
+	if key == "comm" and sim.comm_repair_pct >= minf(100.0, _tutorial_comm_baseline + 0.1):
+		_complete_tutorial_step()
+
+
+func tutorial_skip() -> void:
+	_tutorial_status = "skipped"
+	_tutorial_visible = false
+	_save_tutorial_state()
+	_refresh_tutorial_ui()
+	_show_toast("已跳过新手引导，按 I 或「引导」按钮可重看", false)
+	sfx.play("click")
+	_publish_web_state()
+
+
+func tutorial_replay() -> void:
+	_tutorial_status = "pending"
+	_tutorial_step = 0
+	_tutorial_visible = true
+	if sim != null:
+		_tutorial_comm_baseline = sim.comm_repair_pct
+	_save_tutorial_state()
+	_refresh_tutorial_ui()
+	_show_toast("新手引导已重新开始（1/5）", false)
+	sfx.play("click")
+	_publish_web_state()
+
+
+func _tutorial_toggle_key() -> void:
+	if _tutorial_status == "pending" and _tutorial_visible:
+		tutorial_skip()
+	else:
+		tutorial_replay()
+
+
 func _toggle_mute() -> void:
 	var m := sfx.toggle_mute()
 	if not m:
@@ -744,6 +1075,7 @@ func _on_sim_state_changed() -> void:
 
 func _on_harvest_sfx(_cell: Vector2i, _crop_name: String, _food_gain: int, _mat_gain: int) -> void:
 	sfx.play("harvest")
+	_notify_tutorial_action("harvest", "")
 
 
 func _on_crew_morale_changed(_idx: int, _name: String, new_state: String) -> void:
@@ -776,7 +1108,10 @@ func _on_event_alert_sfx(_event_id: String, _title: String, _countdown: float) -
 
 
 func _on_event_started_sfx(_event_id: String, _title: String, _desc: String) -> void:
-	sfx.play("fault")
+	if _event_id == "polar_storm":
+		sfx.play("storm")
+	else:
+		sfx.play("fault")
 
 
 func _on_event_resolved_sfx(_event_id: String, _title: String, _mitigated: bool) -> void:
@@ -980,11 +1315,11 @@ func _on_outcome_changed(outcome: String, reason: String) -> void:
 	if outcome == "victory":
 		_outcome_title.text = "求救信号已接通 · 生存胜利"
 		_outcome_title.add_theme_color_override("font_color", Color(0.45, 0.96, 0.62))
-		sfx.play("harvest")
+		sfx.play("victory")
 	else:
 		_outcome_title.text = "冰原温室站失联 · 本局失败"
 		_outcome_title.add_theme_color_override("font_color", Color(1.0, 0.45, 0.40))
-		sfx.play("error")
+		sfx.play("defeat")
 	_outcome_body.text = "%s\n\n存活天数：第 %d/%d 天 ｜ 幸存队员：%d/4\n通讯进度：%.0f%% ｜ 累计收获：%d 次 ｜ 检修：%d 次" % [
 		reason, sim.day, sim.target_days, sim.alive_crew_count, sim.comm_repair_pct, sim.total_harvested, sim.total_repairs
 	]
@@ -1229,6 +1564,32 @@ func _build_hud() -> void:
 	_btn_save.tooltip_text = "手动存档到 user://（快捷键 Z）"
 	_btn_load = _make_action_btn("读", "", false, func(): manual_load(), 30)
 	_btn_load.tooltip_text = "读取存档（快捷键 F9）"
+	var vol_box := HBoxContainer.new()
+	vol_box.add_theme_constant_override("separation", 2)
+	vol_box.tooltip_text = "主音量（快捷键 - / = 调节，M 静音，刷新后保持）"
+	var vol_lbl := Label.new()
+	vol_lbl.text = "音量"
+	vol_lbl.add_theme_font_size_override("font_size", 11)
+	vol_lbl.add_theme_color_override("font_color", Color(0.74, 0.88, 1.0))
+	vol_box.add_child(vol_lbl)
+	_volume_slider = HSlider.new()
+	_volume_slider.min_value = 0.0
+	_volume_slider.max_value = 100.0
+	_volume_slider.step = 5.0
+	_volume_slider.value = sfx.get_volume_percent() if sfx != null else 80
+	_volume_slider.custom_minimum_size = Vector2(64, 16)
+	_volume_slider.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_volume_slider.tooltip_text = "主音量 %d%%（快捷键 - / = 调节，M 静音）" % (sfx.get_volume_percent() if sfx != null else 80)
+	_volume_slider.value_changed.connect(func(v: float): _on_volume_slider_changed(v))
+	vol_box.add_child(_volume_slider)
+	_vol_label = Label.new()
+	_vol_label.text = "%d%%" % (sfx.get_volume_percent() if sfx != null else 80)
+	_vol_label.custom_minimum_size = Vector2(30, 0)
+	_vol_label.add_theme_font_size_override("font_size", 11)
+	_vol_label.add_theme_color_override("font_color", Color(0.74, 0.88, 1.0))
+	vol_box.add_child(_vol_label)
+	# volume controls live in the status strip below to keep the top bar from overflowing
+
 	var btn_reset := _make_action_btn("重置", "res://assets/icons/ico_return.png", false, func():
 		_reset_run()
 		_show_toast("温室站已重置至第 1 天", false)
@@ -1357,6 +1718,8 @@ func _build_hud() -> void:
 	_btn_quick_cook.custom_minimum_size = Vector2(68, 26)
 	_btn_quick_cook.tooltip_text = "灶台消耗 2 份生鲜烹制 1 份热餐（快捷键 K）"
 	strip_hbox.add_child(_btn_quick_cook)
+	strip_hbox.add_child(VSeparator.new())
+	strip_hbox.add_child(vol_box)
 
 	_btn_scenario = _make_action_btn("场景[N]", "res://assets/icons/ico_grid.png", false, func(): toggle_scenario_panel(), 96)
 	_btn_scenario.custom_minimum_size = Vector2(96, 26)
@@ -1527,16 +1890,10 @@ func _build_hud() -> void:
 	pvbox.add_child(pbtn_row)
 
 	var btn_resume := _make_action_btn("继续 [Space]", "res://assets/icons/ico_play.png", false, func():
-		sim.set_speed(1.0)
-		sfx.play("toggle")
-		_refresh_hud()
-		_publish_web_state()
+		_change_sim_speed(1.0)
 	, 118)
 	var btn_fast := _make_action_btn("2x 加速", "res://assets/icons/ico_fast.png", false, func():
-		sim.set_speed(2.0)
-		sfx.play("toggle")
-		_refresh_hud()
-		_publish_web_state()
+		_change_sim_speed(2.0)
 	, 88)
 	var btn_p_reset := _make_action_btn("重置", "res://assets/icons/ico_return.png", false, func():
 		_reset_run()
@@ -1735,22 +2092,13 @@ func _build_hud() -> void:
 	var spd_row := HBoxContainer.new()
 	spd_row.add_theme_constant_override("separation", 4)
 	_btn_pause = _make_action_btn("停", "res://assets/icons/ico_pause.png", true, func():
-		sim.set_speed(0.0)
-		sfx.play("toggle")
-		_refresh_hud()
-		_publish_web_state()
+		_change_sim_speed(0.0)
 	, 54)
 	_btn_1x = _make_action_btn("1x", "res://assets/icons/ico_play.png", true, func():
-		sim.set_speed(1.0)
-		sfx.play("toggle")
-		_refresh_hud()
-		_publish_web_state()
+		_change_sim_speed(1.0)
 	, 54)
 	_btn_2x = _make_action_btn("2x", "res://assets/icons/ico_fast.png", true, func():
-		sim.set_speed(2.0)
-		sfx.play("toggle")
-		_refresh_hud()
-		_publish_web_state()
+		_change_sim_speed(2.0)
 	, 54)
 	for sb_btn in [_btn_pause, _btn_1x, _btn_2x]:
 		sb_btn.custom_minimum_size = Vector2(44, 34)
@@ -1789,6 +2137,8 @@ func _build_hud() -> void:
 	_hover_card_status.custom_minimum_size = Vector2(216, 0)
 	_hover_card_status.add_theme_font_size_override("font_size", 12)
 	hvbox.add_child(_hover_card_status)
+
+	_build_tutorial_ui()
 
 
 func _build_schedule_panel() -> void:
@@ -3308,6 +3658,20 @@ func get_hud_state() -> Dictionary:
 		"selected_crop": sim.selected_crop_id if sim else "",
 		"muted": sfx.muted if sfx else false,
 		"sfx_loaded": sfx.get_loaded_count() if sfx else 0,
+		"master_volume": snappedf(sfx.volume, 0.01) if sfx else 0.8,
+		"master_volume_pct": sfx.get_volume_percent() if sfx else 80,
+		"sfx_recent": _recent_sfx_log(),
+		"sfx_play_counts": sfx.get_play_counts() if sfx else {},
+		"tutorial_visible": _tutorial_panel.visible if _tutorial_panel else false,
+		"tutorial_status": _tutorial_status,
+		"tutorial_step": _tutorial_step + 1,
+		"tutorial_step_index": _tutorial_step,
+		"tutorial_total": TUTORIAL_TOTAL,
+		"tutorial_step_key": String((TUTORIAL_STEP_DEFS[_tutorial_step] as Dictionary).get("key", "")),
+		"tutorial_step_name": String((TUTORIAL_STEP_DEFS[_tutorial_step] as Dictionary).get("name", "")),
+		"tutorial_title": String((TUTORIAL_STEP_DEFS[_tutorial_step] as Dictionary).get("title", "")),
+		"tutorial_skipped": _tutorial_status == "skipped",
+		"tutorial_completed": _tutorial_status == "completed",
 		"hover_cell": [view.hover_cell.x, view.hover_cell.y] if view else [-1, -1],
 		"hover_blocked": bool(hchk.get("blocked", false)),
 		"hover_reason": String(hchk.get("reason", "")),
@@ -3391,6 +3755,15 @@ func get_hud_state() -> Dictionary:
 		"chain_last_ending": _last_chain_ending(),
 		"chain_summaries": sim.get_chain_summaries() if sim else [],
 	}
+
+
+func _recent_sfx_log() -> Array:
+	if sfx == null:
+		return []
+	var log_arr: Array = sfx.get_play_log()
+	if log_arr.size() > 16:
+		log_arr = log_arr.slice(log_arr.size() - 16)
+	return log_arr
 
 
 func _publish_web_state() -> void:

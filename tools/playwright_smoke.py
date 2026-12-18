@@ -137,7 +137,21 @@ def main() -> int:
 
                 st_init = get_state(page)
                 assert_check(st_init.get("crew_alive") == 4, f"Initial crew alive == 4 (got {st_init.get('crew_alive')})", results)
-                assert_check(st_init.get("sfx_loaded") == 12, f"12 Kenney SFX streams loaded (got {st_init.get('sfx_loaded')})", results)
+                assert_check(st_init.get("sfx_loaded") == 15, f"15 CC0 SFX streams loaded (got {st_init.get('sfx_loaded')})", results)
+                assert_check(
+                    st_init.get("tutorial_visible") is True
+                    and st_init.get("tutorial_status") == "pending"
+                    and st_init.get("tutorial_step_index") == 0
+                    and st_init.get("tutorial_step_key") == "heat"
+                    and st_init.get("tutorial_total") == 5,
+                    f"M4-2 tutorial visible at step 1/5 heat on fresh start (step={st_init.get('tutorial_step')}, key={st_init.get('tutorial_step_key')}, status={st_init.get('tutorial_status')})",
+                    results,
+                )
+                assert_check(
+                    int(st_init.get("master_volume_pct", 0)) == 80 and st_init.get("muted") is False,
+                    f"M4-1 default master volume 80% and unmuted (vol={st_init.get('master_volume_pct')}, muted={st_init.get('muted')})",
+                    results,
+                )
                 assert_check(int(st_init.get("crop_count", 0)) >= 12, f"M2-1 >=12 crops loaded (got {st_init.get('crop_count')})", results)
                 crop_ids = st_init.get("crop_ids", [])
                 required_crops = ["glacier_wheat", "permafrost_beet", "crystal_tomato", "glacier_kelp_moss"]
@@ -286,6 +300,16 @@ def main() -> int:
                     f"Clicking (12,8) builds heater and deducts 35 materials ({mat_before} -> {st_built.get('materials')})",
                     results,
                 )
+                assert_check(
+                    st_built.get("tutorial_step_index") == 1 and st_built.get("tutorial_step_key") == "plant",
+                    f"M4-2 building heater advances tutorial to step 2/5 plant (step={st_built.get('tutorial_step')}, key={st_built.get('tutorial_step_key')})",
+                    results,
+                )
+                assert_check(
+                    int((st_built.get("sfx_play_counts") or {}).get("build", 0)) >= 1,
+                    f"M4-1 build action triggers real build SFX (counts={st_built.get('sfx_play_counts')})",
+                    results,
+                )
 
                 # Demolish mode: check fixed reactor block reason, then demolish newly built heater
                 page.keyboard.press("KeyX")
@@ -368,6 +392,16 @@ def main() -> int:
                 page.keyboard.press("KeyM")
                 page.wait_for_timeout(200)
                 assert_check(get_state(page).get("muted") is False, "KeyM unmutes audio", results)
+
+                # M4-1 volume keys adjust master volume live
+                page.keyboard.press("Minus")
+                page.wait_for_timeout(200)
+                st_vol_down = get_state(page)
+                assert_check(int(st_vol_down.get("master_volume_pct", 0)) == 70, f"Minus lowers master volume 80% -> 70% (got {st_vol_down.get('master_volume_pct')})", results)
+                page.keyboard.press("Equal")
+                page.wait_for_timeout(200)
+                st_vol_up = get_state(page)
+                assert_check(int(st_vol_up.get("master_volume_pct", 0)) == 80, f"Equal raises master volume 70% -> 80% (got {st_vol_up.get('master_volume_pct')})", results)
 
                 # 5B. M1-3 Module Toggle (E) on starter heater (8, 6) & M1-4 Crew Schedule Panel (J)
                 hx, hy = cell_to_screen(8, 6)  # starter heater
@@ -698,12 +732,41 @@ def main() -> int:
                 st_before_reload = get_state(page)
                 ach_before_reload = int(st_before_reload.get("achievements_unlocked_count", 0))
                 ach_ids_before = list(st_before_reload.get("achievements_unlocked_ids", []))
+                page.keyboard.press("Minus")
+                page.wait_for_timeout(150)
+                page.keyboard.press("Minus")
+                page.wait_for_timeout(150)
+                page.keyboard.press("KeyM")
+                page.wait_for_timeout(250)
+                st_audio_before_reload = get_state(page)
+                assert_check(
+                    int(st_audio_before_reload.get("master_volume_pct", 0)) == 60 and st_audio_before_reload.get("muted") is True,
+                    f"M4-1 pre-reload audio state vol=60% muted=true (got vol={st_audio_before_reload.get('master_volume_pct')}%, muted={st_audio_before_reload.get('muted')})",
+                    results,
+                )
                 page.wait_for_timeout(900)
                 page.reload(wait_until="domcontentloaded")
                 page.wait_for_function("() => !document.getElementById('status')", timeout=30000)
                 page.wait_for_function("() => window.__tundraState && window.__tundraState.ready === true", timeout=15000)
                 page.wait_for_timeout(600)
                 st_reloaded = get_state(page)
+                assert_check(
+                    st_reloaded.get("muted") is True and int(st_reloaded.get("master_volume_pct", 0)) == 60,
+                    f"M4-1 page reload restores persisted volume=60% & muted=true from user:// (vol={st_reloaded.get('master_volume_pct')}%, muted={st_reloaded.get('muted')})",
+                    results,
+                )
+                page.keyboard.press("KeyM")
+                page.wait_for_timeout(200)
+                page.keyboard.press("Equal")
+                page.wait_for_timeout(150)
+                page.keyboard.press("Equal")
+                page.wait_for_timeout(200)
+                st_audio_restored = get_state(page)
+                assert_check(
+                    st_audio_restored.get("muted") is False and int(st_audio_restored.get("master_volume_pct", 0)) == 80,
+                    f"M4-1 audio controls restore unmuted 80% after reload (vol={st_audio_restored.get('master_volume_pct')}%, muted={st_audio_restored.get('muted')})",
+                    results,
+                )
                 assert_check(
                     st_reloaded.get("save_loaded_on_start") is True and int(st_reloaded.get("built_module_count", 0)) == saved_built and float(st_reloaded.get("sim_seconds", 0.0)) >= saved_sim_sec - 2.0 and int(st_reloaded.get("day", 0)) >= saved_day,
                     f"Page reload auto-restores user:// save (loaded={st_reloaded.get('save_loaded_on_start')}, built={st_reloaded.get('built_module_count')}/{saved_built}, sim={st_reloaded.get('sim_seconds')}/{saved_sim_sec:.1f}s, day={st_reloaded.get('day')}/{saved_day})",
@@ -712,6 +775,181 @@ def main() -> int:
                 assert_check(
                     int(st_reloaded.get("achievements_unlocked_count", 0)) == ach_before_reload and int(st_reloaded.get("achievements_unlocked_count", 0)) >= 2 and all(aid in list(st_reloaded.get("achievements_unlocked_ids", [])) for aid in ach_ids_before),
                     f"Page reload keeps unlocked achievements persisted in user:// (count={st_reloaded.get('achievements_unlocked_count')}, ids={st_reloaded.get('achievements_unlocked_ids')})",
+                    results,
+                )
+
+                # 8. M4-2 interactive 5-step tutorial: skip / replay / real actions / persistence
+                print("Running M4-2 tutorial skip/replay & 5-step interaction checks...")
+                page.keyboard.press("Escape")
+                page.wait_for_timeout(200)
+                for _ in range(3):
+                    if get_state(page).get("decision_pending"):
+                        page.keyboard.press("Digit1")
+                        page.wait_for_timeout(250)
+                st_tut_pre = get_state(page)
+                if st_tut_pre.get("tutorial_visible"):
+                    page.keyboard.press("KeyI")
+                    page.wait_for_timeout(250)
+                    st_tut_sk = get_state(page)
+                else:
+                    st_tut_sk = st_tut_pre
+                assert_check(
+                    st_tut_sk.get("tutorial_visible") is False and st_tut_sk.get("tutorial_status") == "skipped" and st_tut_sk.get("tutorial_skipped") is True,
+                    f"M4-2 KeyI/panel toggle skips guide and hides it (status={st_tut_sk.get('tutorial_status')}, visible={st_tut_sk.get('tutorial_visible')})",
+                    results,
+                )
+                page.keyboard.press("KeyI")
+                page.wait_for_timeout(300)
+                st_tut0 = get_state(page)
+                assert_check(
+                    st_tut0.get("tutorial_visible") is True and st_tut0.get("tutorial_status") == "pending" and st_tut0.get("tutorial_step_index") == 0 and st_tut0.get("tutorial_step_key") == "heat",
+                    f"M4-2 replay restarts tutorial at step 1/5 heat (step={st_tut0.get('tutorial_step')}, key={st_tut0.get('tutorial_step_key')})",
+                    results,
+                )
+                def dismiss_pending_decision() -> None:
+                    for _ in range(3):
+                        if get_state(page).get("decision_pending"):
+                            page.keyboard.press("Digit1")
+                            page.wait_for_timeout(300)
+
+                # Step 1: build heater at a free indoor cell near (13,9)
+                st_tut1 = get_state(page)
+                for cx, cy in ((13, 9), (12, 9), (11, 9), (13, 8)):
+                    if st_tut1.get("tutorial_step_index", 0) >= 1:
+                        break
+                    dismiss_pending_decision()
+                    page.keyboard.press("Digit3")
+                    page.wait_for_timeout(200)
+                    sx, sy = cell_to_screen(cx, cy)
+                    page.mouse.move(sx, sy)
+                    page.wait_for_timeout(250)
+                    page.mouse.click(sx, sy)
+                    page.wait_for_timeout(400)
+                    st_tut1 = get_state(page)
+                assert_check(
+                    st_tut1.get("tutorial_step_index") == 1 and st_tut1.get("tutorial_step_key") == "plant",
+                    f"M4-2 step1 build heater advances to step2 plant (step={st_tut1.get('tutorial_step')}, key={st_tut1.get('tutorial_step_key')}, built={st_tut1.get('built_module_count')})",
+                    results,
+                )
+                # Step 2: build planter at a free indoor cell (14,9)
+                st_tut2 = get_state(page)
+                for cx, cy in ((14, 9), (15, 9), (16, 9), (15, 8), (16, 8), (16, 7)):
+                    if st_tut2.get("tutorial_step_index", 0) >= 2:
+                        break
+                    dismiss_pending_decision()
+                    page.keyboard.press("Digit1")
+                    page.wait_for_timeout(200)
+                    px2, py2 = cell_to_screen(cx, cy)
+                    page.mouse.move(px2, py2)
+                    page.wait_for_timeout(250)
+                    page.mouse.click(px2, py2)
+                    page.wait_for_timeout(400)
+                    st_tut2 = get_state(page)
+                assert_check(
+                    st_tut2.get("tutorial_step_index") == 2 and st_tut2.get("tutorial_step_key") == "speed",
+                    f"M4-2 step2 build planter advances to step3 speed (step={st_tut2.get('tutorial_step')}, key={st_tut2.get('tutorial_step_key')}, tool={st_tut2.get('tool')}, built={st_tut2.get('built_module_count')}, mats={st_tut2.get('materials')}, hover={st_tut2.get('hover_cell')} blocked={st_tut2.get('hover_blocked')} {st_tut2.get('hover_reason')})",
+                    results,
+                )
+                # Step 3: speed via Space pause/resume
+                dismiss_pending_decision()
+                page.keyboard.press("Escape")
+                page.wait_for_timeout(150)
+                page.keyboard.press("Space")
+                page.wait_for_timeout(300)
+                st_tut3 = get_state(page)
+                assert_check(
+                    st_tut3.get("tutorial_step_index") == 3 and st_tut3.get("tutorial_step_key") == "harvest",
+                    f"M4-2 step3 speed change advances to step4 harvest (step={st_tut3.get('tutorial_step')}, key={st_tut3.get('tutorial_step_key')})",
+                    results,
+                )
+                page.keyboard.press("Space")
+                page.wait_for_timeout(250)
+                # Step 4: harvest a mature starter planter via inspect click
+                dismiss_pending_decision()
+                st_tut4 = get_state(page)
+                harvested = False
+                cand_cells = ((10, 6), (11, 5), (9, 5), (10, 5))
+                for _round in range(3):
+                    if harvested or st_tut4.get("tutorial_step_index", 0) >= 4:
+                        break
+                    for cx, cy in cand_cells:
+                        if st_tut4.get("tutorial_step_index", 0) >= 4:
+                            harvested = True
+                            break
+                        dismiss_pending_decision()
+                        qx, qy = cell_to_screen(cx, cy)
+                        page.mouse.click(qx, qy)
+                        page.wait_for_timeout(400)
+                        st_tut4 = get_state(page)
+                        if st_tut4.get("tutorial_step_index", 0) >= 4:
+                            harvested = True
+                            break
+                if not harvested:
+                    for _ in range(14):
+                        page.wait_for_timeout(1000)
+                        st_wait = get_state(page)
+                        if st_wait.get("decision_pending"):
+                            page.keyboard.press("Digit1")
+                            page.wait_for_timeout(250)
+                        if float(st_wait.get("speed", 0.0)) <= 0.01:
+                            page.keyboard.press("Space")
+                        for cx, cy in cand_cells:
+                            if get_state(page).get("decision_pending"):
+                                page.keyboard.press("Digit1")
+                                page.wait_for_timeout(250)
+                            qx, qy = cell_to_screen(cx, cy)
+                            page.mouse.click(qx, qy)
+                            page.wait_for_timeout(300)
+                            st_tut4 = get_state(page)
+                            if st_tut4.get("tutorial_step_index", 0) >= 4:
+                                harvested = True
+                                break
+                        if harvested:
+                            break
+                assert_check(
+                    harvested and st_tut4.get("tutorial_step_index") == 4 and st_tut4.get("tutorial_step_key") == "comm",
+                    f"M4-2 step4 harvest mature planter advances to step5 comm (step={st_tut4.get('tutorial_step')}, key={st_tut4.get('tutorial_step_key')}, counts={st_tut4.get('sfx_play_counts')})",
+                    results,
+                )
+                assert_check(
+                    int((st_tut4.get("sfx_play_counts") or {}).get("harvest", 0)) >= 1,
+                    f"M4-1 Web harvest triggers harvest SFX (counts={st_tut4.get('sfx_play_counts')})",
+                    results,
+                )
+                # Step 5: comm repair progress ticks to completion
+                st_tut5 = st_tut4
+                for _ in range(40):
+                    if st_tut5.get("tutorial_status") == "completed":
+                        break
+                    if float(st_tut5.get("speed", 0.0)) <= 0.01:
+                        page.keyboard.press("Space")
+                    if st_tut5.get("decision_pending"):
+                        page.keyboard.press("Digit1")
+                        page.wait_for_timeout(250)
+                    page.wait_for_timeout(500)
+                    st_tut5 = get_state(page)
+                assert_check(
+                    st_tut5.get("tutorial_status") == "completed" and st_tut5.get("tutorial_visible") is False and st_tut5.get("tutorial_completed") is True,
+                    f"M4-2 step5 comm progress completes tutorial & hides guide (status={st_tut5.get('tutorial_status')}, comm={st_tut5.get('comm_pct')}%)",
+                    results,
+                )
+                page.wait_for_timeout(1800)
+                page.reload(wait_until="domcontentloaded")
+                page.wait_for_function("() => !document.getElementById('status')", timeout=30000)
+                page.wait_for_function("() => window.__tundraState && window.__tundraState.ready === true", timeout=15000)
+                page.wait_for_timeout(500)
+                st_tut_reload = get_state(page)
+                assert_check(
+                    st_tut_reload.get("tutorial_status") == "completed" and st_tut_reload.get("tutorial_visible") is False and st_tut_reload.get("tutorial_completed") is True,
+                    f"M4-2 page reload keeps tutorial completed & hidden (status={st_tut_reload.get('tutorial_status')}, visible={st_tut_reload.get('tutorial_visible')})",
+                    results,
+                )
+                page.keyboard.press("KeyI")
+                page.wait_for_timeout(300)
+                st_tut_replay = get_state(page)
+                assert_check(
+                    st_tut_replay.get("tutorial_status") == "pending" and st_tut_replay.get("tutorial_visible") is True and st_tut_replay.get("tutorial_step_index") == 0,
+                    f"M4-2 KeyI replays completed tutorial from step 1/5 (status={st_tut_replay.get('tutorial_status')}, step={st_tut_replay.get('tutorial_step')})",
                     results,
                 )
 
